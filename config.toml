@@ -1,0 +1,71 @@
+[env]
+# Environment variables to set on startup
+# Example: MOZ_ENABLE_WAYLAND = "1"
+
+[apps]
+terminal = "kitty --single-instance"
+
+
+[autostart]
+# Commands to run on startup (array format)
+# Example: ["waybar", "nm-applet"]
+
+[monitors]
+# Monitor configuration
+# Format: name = { width, height, refresh_rate, scale, x, y }
+eDP-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 1.0, x = 0, y = 0 }
+
+[settings.appearance]
+gaps_in = 5
+gaps_out = 10
+border_width = 2
+active_border_color = "0x005577ff"
+inactive_border_color = "0x444444ff"
+
+[settings.keyboard]
+layout = "pt"
+options = ""
+repeat_rate = 25
+repeat_delay = 600
+
+[keybinds]
+# Format: "Modifier+Key" = "action [args]"
+# Modifiers: Super, Shift, Ctrl, Alt
+# Actions: spawn, kill, toggle_floating, fullscreen, quit, workspace, move_to_workspace
+
+"Super+Q" = "spawn terminal"
+"Super+D" = "spawn menu"
+"Super+Tab" = "kill"
+"Super+O" = "toggle_floating"
+"Super+P" = "fullscreen"
+"Super+Shift+M" = "quit"
+
+# Workspace switching (1-10)
+"Super+1" = "workspace 1"
+"Super+2" = "workspace 2"
+"Super+3" = "workspace 3"
+"Super+4" = "workspace 4"
+"Super+5" = "workspace 5"
+"Super+6" = "workspace 6"
+"Super+7" = "workspace 7"
+"Super+8" = "workspace 8"
+"Super+9" = "workspace 9"
+"Super+0" = "workspace 10"
+
+# Move window to workspace
+"Super+Shift+1" = "move_to_workspace 1"
+"Super+Shift+2" = "move_to_workspace 2"
+"Super+Shift+3" = "move_to_workspace 3"
+"Super+Shift+4" = "move_to_workspace 4"
+"Super+Shift+5" = "move_to_workspace 5"
+"Super+Shift+6" = "move_to_workspace 6"
+"Super+Shift+7" = "move_to_workspace 7"
+"Super+Shift+8" = "move_to_workspace 8"
+"Super+Shift+9" = "move_to_workspace 9"
+"Super+Shift+0" = "move_to_workspace 10"
+
+
+[keybinds.mouse]
+# Mouse bindings for window manipulation
+"Super+Left" = "move"
+"Super+Right" = "resize"
