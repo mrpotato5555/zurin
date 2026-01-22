@@ -1,24 +1,48 @@
-/*
- * Zurin - Core Types and Macros
- * Main header file for the Zurin Wayland compositor
+/**
+ * @file zurin.h
+ * @brief Main header file for the Zurin Wayland compositor
+ *
+ * This file contains all type definitions, structure declarations,
+ * global variable externs, and function prototypes used throughout
+ * the Zurin compositor codebase.
  */
 
 #ifndef ZURIN_H
 #define ZURIN_H
 
+/* ========================================================================== */
+/*                              SYSTEM INCLUDES                               */
+/* ========================================================================== */
+
+#include <errno.h>
+#include <getopt.h>
 #include <libinput.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 #include <wayland-server.h>
 #include <wlr/backend.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_drm.h>
 #include <wlr/types/wlr_export_dmabuf_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_gamma_control_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
@@ -54,32 +78,50 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
+#include <wlr/util/log.h>
+#include <wlr/util/region.h>
 #include <xkbcommon/xkbcommon.h>
 #ifdef XWAYLAND
 #include <wlr/xwayland.h>
+#include <xcb/xcb.h>
+#include <xcb/xcb_icccm.h>
 #endif
 
-/* ============================================================================
- * Constants
- * ============================================================================
- */
+#include "portal/portal.h"
 
+/* ========================================================================== */
+/*                            CONSTANTS AND MACROS                            */
+/* ========================================================================== */
+
+/** Maximum number of workspaces/tags */
 #define TAGCOUNT 10
 
-/* ============================================================================
- * Utility Macros
- * ============================================================================
- */
-
+/** Returns the maximum of two values */
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
+
+/** Returns the minimum of two values */
 #define MIN(A, B) ((A) < (B) ? (A) : (B))
+
+/** Removes Caps Lock from modifier mask for consistent keybind matching */
 #define CLEANMASK(mask) (mask & ~WLR_MODIFIER_CAPS)
+
+/** Checks if a client C is visible on monitor M */
 #define VISIBLEON(C, M)                                                        \
   ((M) && (C)->mon == (M) && ((C)->tags & (M)->tagset[(M)->seltags]))
+
+/** Returns the number of elements in a static array */
 #define LENGTH(X) (sizeof X / sizeof X[0])
+
+/** Returns a pointer to the end of a static array */
 #define END(A) ((A) + LENGTH(A))
+
+/** Bitmask for all valid tags */
 #define TAGMASK ((1u << TAGCOUNT) - 1)
+
+/** Helper macro to add a signal listener */
 #define LISTEN(E, L, H) wl_signal_add((E), ((L)->notify = (H), (L)))
+
+/** Helper macro to add a dynamically allocated signal listener */
 #define LISTEN_STATIC(E, H)                                                    \
   do {                                                                         \
     struct wl_listener *_l = ecalloc(1, sizeof(*_l));                          \
@@ -87,175 +129,188 @@
     wl_signal_add((E), _l);                                                    \
   } while (0)
 
-/* ============================================================================
- * Enums
- * ============================================================================
- */
+/* ========================================================================== */
+/*                                ENUMERATIONS                                */
+/* ========================================================================== */
 
-/* Cursor modes */
-enum { CurNormal, CurPressed, CurMove, CurResize };
-
-/* Client types */
-enum { XDGShell, LayerShell, X11 };
-
-/* Scene layers */
+/** Cursor interaction modes */
 enum {
-  LyrBg,
-  LyrBottom,
-  LyrTile,
-  LyrFloat,
-  LyrTop,
-  LyrFS,
-  LyrOverlay,
-  LyrBlock,
-  NUM_LAYERS
+  CurNormal,  /**< Normal cursor operation */
+  CurPressed, /**< Button is pressed but not dragging */
+  CurMove,    /**< Interactive window move in progress */
+  CurResize   /**< Interactive window resize in progress */
 };
 
-/* ============================================================================
- * Type Definitions
- * ============================================================================
- */
+/** Client/surface types */
+enum {
+  XDGShell,   /**< Native Wayland XDG shell client */
+  LayerShell, /**< Layer shell surface (panels, overlays) */
+  X11         /**< XWayland client (X11 application) */
+};
 
-/*
- * Argument union for keybind callbacks
+/** Scene graph layer indices (rendering order, bottom to top) */
+enum {
+  LyrBg,      /**< Background wallpaper layer */
+  LyrBottom,  /**< Layer shell bottom surfaces */
+  LyrTile,    /**< Tiled windows layer */
+  LyrFloat,   /**< Floating windows layer */
+  LyrTop,     /**< Layer shell top surfaces */
+  LyrFS,      /**< Fullscreen windows layer */
+  LyrOverlay, /**< Layer shell overlay surfaces */
+  LyrBlock,   /**< Session lock blocking layer */
+  NUM_LAYERS  /**< Total number of layers */
+};
+
+/* ========================================================================== */
+/*                              TYPE DEFINITIONS                              */
+/* ========================================================================== */
+
+/**
+ * @brief Generic argument union for keybind/button callbacks
+ *
+ * Used to pass various types of arguments to command functions
+ * bound to keyboard shortcuts or mouse buttons.
  */
 typedef union {
-  int i;
-  uint32_t ui;
-  float f;
-  const void *v;
+  int i;         /**< Signed integer (e.g., focus direction) */
+  uint32_t ui;   /**< Unsigned integer (e.g., tag mask, VT number) */
+  float f;       /**< Float value (e.g., opacity, mfact) */
+  const void *v; /**< Pointer (e.g., command argv array) */
 } Arg;
 
-/*
- * Forward declarations
- */
+/** Forward declarations */
 typedef struct Monitor Monitor;
+typedef struct Layout Layout;
 
-/*
- * Client - Represents a window/surface
+/**
+ * @brief Represents a toplevel window/client
+ *
+ * Core structure for managing application windows. Contains geometry,
+ * state flags, event listeners, and scene graph references.
  */
+
 typedef struct {
-  unsigned int type; /* XDGShell, LayerShell, or X11 */
-
-  Monitor *mon;                     /* Assigned monitor */
-  struct wlr_scene_tree *scene;     /* Scene graph node */
-  struct wlr_scene_rect *border[4]; /* Border rects: top, bottom, left, right */
-  struct wlr_scene_tree *scene_surface; /* Surface scene node */
-  struct wl_list link;                  /* Tiling order list */
-  struct wl_list flink;                 /* Focus order list */
-  struct wlr_box geom;                  /* Geometry including border */
-  struct wlr_box prev;                  /* Previous geometry */
-  struct wlr_box bounds;                /* Size bounds */
-
+  unsigned int type;            /**< Surface type (XDGShell, LayerShell, X11) */
+  Monitor *mon;                 /**< Monitor this client is on */
+  struct wlr_scene_tree *scene; /**< Scene graph tree for this client */
+  struct wlr_scene_rect
+      *border[4]; /**< Border rectangles (top, bottom, left, right) */
+  struct wlr_scene_tree *scene_surface; /**< Scene surface node */
+  struct wl_list link;                  /**< Link in global clients list */
+  struct wl_list flink;                 /**< Link in focus stack */
+  struct wlr_box geom;   /**< Current geometry (x, y, width, height) */
+  struct wlr_box prev;   /**< Previous geometry (for unfullscreen) */
+  struct wlr_box bounds; /**< Size bounds */
   union {
-    struct wlr_xdg_surface *xdg;
-    struct wlr_xwayland_surface *xwayland;
+    struct wlr_xdg_surface *xdg;           /**< XDG shell surface */
+    struct wlr_xwayland_surface *xwayland; /**< XWayland surface */
   } surface;
-
   struct wlr_xdg_toplevel_decoration_v1 *decoration;
-
-  /* Event listeners */
-  struct wl_listener commit;
-  struct wl_listener map;
-  struct wl_listener maximize;
-  struct wl_listener unmap;
-  struct wl_listener destroy;
-  struct wl_listener set_title;
-  struct wl_listener fullscreen;
+  struct wl_listener commit;     /**< Surface commit listener */
+  struct wl_listener map;        /**< Surface map listener */
+  struct wl_listener maximize;   /**< Maximize request listener */
+  struct wl_listener unmap;      /**< Surface unmap listener */
+  struct wl_listener destroy;    /**< Surface destroy listener */
+  struct wl_listener set_title;  /**< Title change listener */
+  struct wl_listener fullscreen; /**< Fullscreen request listener */
   struct wl_listener set_decoration_mode;
   struct wl_listener destroy_decoration;
 #ifdef XWAYLAND
-  struct wl_listener activate;
-  struct wl_listener associate;
-  struct wl_listener dissociate;
-  struct wl_listener configure;
-  struct wl_listener set_hints;
+  struct wl_listener activate;   /**< XWayland activate listener */
+  struct wl_listener associate;  /**< XWayland associate listener */
+  struct wl_listener dissociate; /**< XWayland dissociate listener */
+  struct wl_listener configure;  /**< XWayland configure listener */
+  struct wl_listener set_hints;  /**< XWayland hints listener */
 #endif
-
-  unsigned int bw;  /* Border width */
-  uint32_t tags;    /* Tag bitmask */
-  int isfloating;   /* Floating state */
-  int isurgent;     /* Urgency hint */
-  int isfullscreen; /* Fullscreen state */
-  uint32_t resize;  /* Pending resize serial */
+  unsigned int bw;  /**< Border width in pixels */
+  uint32_t tags;    /**< Bitmask of assigned workspace tags */
+  int isfloating;   /**< Floating state flag */
+  int isurgent;     /**< Urgency hint flag */
+  int isfullscreen; /**< Fullscreen state flag */
+  uint32_t resize;  /**< Pending resize serial */
 } Client;
 
-/*
- * KeyboardGroup - Grouped keyboards for unified handling
+/**
+ * @brief Keyboard group for managing multiple keyboards as one
+ *
+ * Aggregates multiple physical keyboards into a single logical unit
+ * for consistent keybind handling and key repeat.
  */
 typedef struct {
-  struct wlr_keyboard_group *wlr_group;
-
-  int nsyms;
-  const xkb_keysym_t *keysyms;
-  uint32_t mods;
-  struct wl_event_source *key_repeat_source;
-
-  struct wl_listener modifiers;
-  struct wl_listener key;
-  struct wl_listener destroy;
+  struct wlr_keyboard_group *wlr_group; /**< wlroots keyboard group */
+  int nsyms;                   /**< Number of currently pressed keysyms */
+  const xkb_keysym_t *keysyms; /**< Currently pressed keysyms (for repeat) */
+  uint32_t mods;               /**< Currently active modifiers */
+  struct wl_event_source *key_repeat_source; /**< Key repeat timer */
+  struct wl_listener modifiers;              /**< Modifier change listener */
+  struct wl_listener key;                    /**< Key press listener */
+  struct wl_listener destroy;                /**< Destroy listener */
 } KeyboardGroup;
 
-/*
- * LayerSurface - Layer shell surfaces (panels, overlays)
+/**
+ * @brief Layer shell surface (panels, backgrounds, overlays)
+ *
+ * Manages surfaces from the wlr-layer-shell protocol, used for
+ * status bars, wallpapers, screen lockers, and overlays.
  */
 typedef struct {
-  unsigned int type; /* LayerShell */
-
-  Monitor *mon;
-  struct wlr_scene_tree *scene;
-  struct wlr_scene_tree *popups;
-  struct wlr_scene_layer_surface_v1 *scene_layer;
-  struct wl_list link;
-  int mapped;
-  struct wlr_layer_surface_v1 *layer_surface;
-
-  struct wl_listener destroy;
-  struct wl_listener unmap;
-  struct wl_listener surface_commit;
+  unsigned int type;                              /**< Always LayerShell */
+  Monitor *mon;                                   /**< Assigned monitor */
+  struct wlr_scene_tree *scene;                   /**< Scene graph tree */
+  struct wlr_scene_tree *popups;                  /**< Popup surfaces tree */
+  struct wlr_scene_layer_surface_v1 *scene_layer; /**< wlroots scene layer */
+  struct wl_list link; /**< Link in monitor's layer list */
+  int mapped;          /**< Is surface currently mapped */
+  struct wlr_layer_surface_v1 *layer_surface; /**< wlroots layer surface */
+  struct wl_listener destroy;                 /**< Destroy listener */
+  struct wl_listener unmap;                   /**< Unmap listener */
+  struct wl_listener surface_commit;          /**< Commit listener */
 } LayerSurface;
 
-/*
- * Monitor - Output/display
+/**
+ * @brief Layout definition for arranging windows
+ *
+ * Contains a symbol for display and a function pointer for
+ * arranging windows on a monitor.
  */
-typedef struct Layout Layout; /* Forward declaration */
+struct Layout {
+  const char *symbol;         /**< Layout symbol for status bar */
+  void (*arrange)(Monitor *); /**< Arrangement function */
+};
 
+/**
+ * @brief Physical output/monitor
+ *
+ * Represents a connected display with its geometry, assigned tags,
+ * layout settings, and layer surfaces.
+ */
 struct Monitor {
-  struct wl_list link;
-  struct wlr_output *wlr_output;
-  struct wlr_scene_output *scene_output;
-  struct wlr_scene_rect *fullscreen_bg;
-
-  struct wl_listener frame;
-  struct wl_listener destroy;
-  struct wl_listener request_state;
-  struct wl_listener destroy_lock_surface;
-
-  struct wlr_session_lock_surface_v1 *lock_surface;
-  struct wlr_box m;         /* Monitor area */
-  struct wlr_box w;         /* Work area (minus panels) */
-  struct wl_list layers[4]; /* Layer surfaces */
-
-  const Layout *lt[2]; /* Current and previous layout */
-  unsigned int seltags;
-  unsigned int sellt;
-  uint32_t tagset[2];
-  int gamma_lut_changed;
-  char ltsymbol[16];
+  struct wl_list link;                   /**< Link in global monitors list */
+  struct wlr_output *wlr_output;         /**< wlroots output */
+  struct wlr_scene_output *scene_output; /**< Scene graph output */
+  struct wlr_scene_rect *fullscreen_bg;  /**< Fullscreen background rectangle */
+  struct wl_listener frame;              /**< Frame render listener */
+  struct wl_listener destroy;            /**< Destroy listener */
+  struct wl_listener request_state;      /**< State request listener */
+  struct wl_listener destroy_lock_surface; /**< Lock surface destroy listener */
+  struct wlr_session_lock_surface_v1 *lock_surface; /**< Active lock surface */
+  struct wlr_box m;         /**< Full monitor geometry */
+  struct wlr_box w;         /**< Usable work area (minus panels) */
+  struct wl_list layers[4]; /**< Layer surfaces by layer */
+  const Layout *lt[2];      /**< Current and previous layout */
+  unsigned int seltags;     /**< Selected tagset index (0 or 1) */
+  unsigned int sellt;       /**< Selected layout index (0 or 1) */
+  uint32_t tagset[2];       /**< Two tagsets for quick switching */
+  int gamma_lut_changed;    /**< Gamma LUT needs update */
+  char ltsymbol[16];        /**< Current layout symbol string */
   int asleep;
 };
 
-/*
- * PointerConstraint - Pointer lock/confine
- */
 typedef struct {
   struct wlr_pointer_constraint_v1 *constraint;
   struct wl_listener destroy;
 } PointerConstraint;
 
-/*
- * SessionLock - Screen lock state
- */
 typedef struct {
   struct wlr_scene_tree *scene;
   struct wlr_session_lock_v1 *lock;
@@ -264,45 +319,467 @@ typedef struct {
   struct wl_listener destroy;
 } SessionLock;
 
-/* ============================================================================
- * Global Variables
- * ============================================================================
- */
+typedef struct DwindleNode {
+  struct DwindleNode *parent;
+  struct DwindleNode *children[2];
+  Client *client;
+  int workspace_id;
+  struct wlr_box box;
+  float split_ratio;
+  int split_top;
+  int is_node;
+  int valid;
+} DwindleNode;
 
-extern struct wlr_seat *seat;
-extern struct wl_list clients;
-extern struct wl_list mons;
-extern Monitor *selmon;
+typedef struct {
+  int gaps_in;
+  int gaps_out;
+  float default_split_ratio;
+  float split_width_multiplier;
+  int smart_split;
+  int preserve_split;
+} LayoutConfig;
 
-/* ============================================================================
- * Action Functions
- * ============================================================================
- */
+typedef struct {
+  const char *id;
+  const char *title;
+  uint32_t tags;
+  int isfloating;
+  int monitor;
+} Rule;
 
-void spawn(const Arg *arg);
-void focusstack(const Arg *arg);
-void incnmaster(const Arg *arg);
-void setmfact(const Arg *arg);
-void zoom(const Arg *arg);
-void view(const Arg *arg);
-void killclient(const Arg *arg);
-void togglefloating(const Arg *arg);
-void togglefullscreen(const Arg *arg);
-void tag(const Arg *arg);
-void toggletag(const Arg *arg);
-void toggleview(const Arg *arg);
-void focusmon(const Arg *arg);
-void tagmon(const Arg *arg);
-void quit(const Arg *arg);
-void moveresize(const Arg *arg);
-void resize(Client *c, struct wlr_box geo, int interact);
+typedef struct {
+  uint32_t mod;
+  xkb_keysym_t keysym;
+  void (*func)(const Arg *);
+  Arg arg;
+} Key;
 
-/* ============================================================================
- * Utility Functions
- * ============================================================================
- */
+typedef struct {
+  unsigned int mod;
+  unsigned int button;
+  void (*func)(const Arg *);
+  Arg arg;
+} Button;
 
+typedef struct {
+  const char *name;
+  float scale;
+  const struct Layout *lt;
+  enum wl_output_transform rr;
+  int x, y;
+} MonitorRule;
+
+typedef struct {
+  char *name;
+  int width;
+  int height;
+  int refresh_rate;
+  float scale;
+  int x, y;
+  int enabled;
+} MonitorConfig;
+
+typedef struct {
+  int gaps_in;
+  int gaps_out;
+  int border_width;
+  float active_border_color[4];
+  float inactive_border_color[4];
+  float background_color[4];
+  float active_opacity;
+  float inactive_opacity;
+} AppearanceConfig;
+
+typedef struct {
+  char *layout;
+  char *variant;
+  char *options;
+  int repeat_rate;
+  int repeat_delay;
+} KeyboardConfig;
+
+typedef struct {
+  uint32_t mods;
+  uint32_t key;
+  char *action;
+  void (*func)(const Arg *);
+  Arg arg;
+} Keybind;
+
+typedef struct {
+  uint32_t mods;
+  uint32_t button;
+  char *action;
+  void (*func)(const Arg *);
+  Arg arg;
+} Mousebind;
+
+typedef struct {
+  char *command;
+  int once;
+} AutostartCmd;
+
+typedef struct {
+  char *terminal;
+  char *menu;
+  char **env_keys;
+  char **env_values;
+  size_t env_count;
+  AutostartCmd *autostart;
+  size_t autostart_count;
+  MonitorConfig *monitors;
+  size_t monitor_count;
+  AppearanceConfig appearance;
+  KeyboardConfig keyboard;
+  Keybind *keybinds;
+  size_t keybind_count;
+  Mousebind *mousebinds;
+  size_t mousebind_count;
+  Rule *rules;
+  size_t rules_count;
+  Layout *layouts;
+  size_t layouts_count;
+  Key *keys;
+  size_t keys_count;
+  Button *buttons;
+  size_t buttons_count;
+  MonitorRule *monrules;
+  size_t monrules_count;
+  int sloppyfocus;
+  int bypass_surface_visibility;
+  unsigned int borderpx;
+  float focuscolor[4];
+  float urgentcolor[4];
+  float rootcolor[4];
+  float bordercolor[4];
+  float fullscreen_bg[4];
+  struct xkb_rule_names xkb_rules;
+  char *config_path;
+  int log_level;
+  int repeat_rate;
+  int repeat_delay;
+  int tap_to_click;
+  int tap_and_drag;
+  int drag_lock;
+  int natural_scrolling;
+  int disable_while_typing;
+  int left_handed;
+  int middle_button_emulation;
+  enum libinput_config_tap_button_map button_map;
+  enum libinput_config_scroll_method scroll_method;
+  enum libinput_config_click_method click_method;
+  enum libinput_config_send_events_mode send_events_mode;
+  enum libinput_config_accel_profile accel_profile;
+  double accel_speed;
+} Config;
+
+/* ========================================================================== */
+/*                            GLOBAL VARIABLES                                */
+/* ========================================================================== */
+
+extern Config cfg;                /**< Main configuration state */
+extern LayoutConfig layout_cfg;   /**< Dwindle layout configuration */
+extern struct wlr_seat *seat;     /**< wlroots seat (input management) */
+extern struct wl_list clients;    /**< Global list of all clients */
+extern struct wl_list mons;       /**< Global list of all monitors */
+extern Monitor *selmon;           /**< Currently selected/focused monitor */
+extern struct wlr_cursor *cursor; /**< wlroots cursor manager */
+extern struct wlr_renderer *drw;  /**< wlroots renderer */
+extern void *exclusive_focus;     /**< Client with exclusive keyboard focus */
+
+/* ========================================================================== */
+/*                          CONFIGURATION FUNCTIONS                           */
+/* ========================================================================== */
+
+/** Load configuration from TOML file */
+int config_load(const char *path);
+/** Reload configuration at runtime */
+void config_reload(void);
+/** Free configuration resources */
+void config_cleanup(void);
+/** Apply environment variables from config */
+void config_apply_env(void);
+/** Run autostart commands from config */
+void config_run_autostart(void);
+/** Parse modifier string (e.g., "Super+Shift") to bitmask */
+uint32_t parse_modifiers(const char *str);
+/** Parse key name (e.g., "Return", "a") to XKB keysym */
+uint32_t parse_key(const char *str);
+
+/* ========================================================================== */
+/*                           DWINDLE LAYOUT FUNCTIONS                         */
+/* ========================================================================== */
+
+/** Initialize dwindle layout system */
+void dwindle_init(void);
+/** Cleanup dwindle layout resources */
+void dwindle_cleanup(void);
+/** Add a window to the dwindle tree */
+void dwindle_add_window(Client *c);
+/** Remove a window from the dwindle tree */
+void dwindle_remove_window(Client *c);
+/** Recalculate dwindle layout for a monitor */
+void dwindle_recalculate(Monitor *m);
+/** Resize a window within the dwindle tree */
+void dwindle_resize_window(Client *c, int dx, int dy);
+/** Get the dwindle node for a client */
+DwindleNode *dwindle_get_node(Client *c);
+/** Main dwindle arrangement function */
+void dwindle(Monitor *m);
+
+/** Generic layout arrange function */
+void layout_arrange(Monitor *m);
+/** Set floating state via layout system */
+void layout_set_floating(Client *c, int floating);
+/** Toggle floating state via layout system */
+void layout_toggle_floating(Client *c);
+
+/* ========================================================================== */
+/*                            UTILITY FUNCTIONS                               */
+/* ========================================================================== */
+
+/** Allocate zeroed memory, die on failure */
 void *ecalloc(size_t nmemb, size_t size);
+/** Print error message and exit */
 void die(const char *fmt, ...);
+/** Set file descriptor to non-blocking mode */
+int fd_set_nonblock(int fd);
+
+/* ========================================================================== */
+/*                       KEYBIND ACTION FUNCTIONS                             */
+/* ========================================================================== */
+
+/** Spawn a subprocess (terminal, menu, etc.) */
+void spawn(const Arg *arg);
+/** Focus next/previous window in stack */
+void focusstack(const Arg *arg);
+/** Increment number of master windows */
+void incnmaster(const Arg *arg);
+/** Set master area factor */
+void setmfact(const Arg *arg);
+/** Zoom/swap focused window to master */
+void zoom(const Arg *arg);
+/** Switch to a workspace/tag */
+void view(const Arg *arg);
+/** Close the focused window */
+void killclient(const Arg *arg);
+/** Toggle floating state of focused window */
+void togglefloating(const Arg *arg);
+/** Toggle fullscreen state of focused window */
+void togglefullscreen(const Arg *arg);
+/** Move focused window to a tag */
+void tag(const Arg *arg);
+/** Toggle tag on focused window */
+void toggletag(const Arg *arg);
+/** Toggle viewing a tag */
+void toggleview(const Arg *arg);
+/** Focus next/previous monitor */
+void focusmon(const Arg *arg);
+/** Send focused window to another monitor */
+void tagmon(const Arg *arg);
+/** Quit the compositor */
+void quit(const Arg *arg);
+/** Begin interactive move or resize */
+void moveresize(const Arg *arg);
+/** Switch to a different virtual terminal */
+void chvt(const Arg *arg);
+/** Set or toggle the current layout */
+void setlayout(const Arg *arg);
+
+/* ========================================================================== */
+/*                        WINDOW MANAGEMENT FUNCTIONS                         */
+/* ========================================================================== */
+
+/** Resize a client to the given geometry */
+void resize(Client *c, struct wlr_box geo, int interact);
+/** Set client floating state */
+void setfloating(Client *c, int floating);
+/** Set client fullscreen state */
+void setfullscreen(Client *c, int fullscreen);
+/** Move client to a different monitor */
+void setmon(Client *c, Monitor *m, uint32_t newtags);
+/** Focus a client and optionally raise it */
+void focusclient(Client *c, int lift);
+/** Rearrange windows on a monitor */
+void arrange(Monitor *m);
+/** Print status to stdout (for status bars) */
+void printstatus(void);
+
+int client_is_x11(Client *c);
+struct wlr_surface *client_surface(Client *c);
+int toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc,
+                              LayerSurface **pl);
+void client_activate_surface(struct wlr_surface *s, int activated);
+uint32_t client_set_bounds(Client *c, int32_t width, int32_t height);
+const char *client_get_appid(Client *c);
+void client_get_clip(Client *c, struct wlr_box *clip);
+void client_get_geometry(Client *c, struct wlr_box *geom);
+Client *client_get_parent(Client *c);
+int client_has_children(Client *c);
+const char *client_get_title(Client *c);
+int client_is_float_type(Client *c);
+int client_is_rendered_on_mon(Client *c, Monitor *m);
+int client_is_stopped(Client *c);
+int client_is_unmanaged(Client *c);
+void client_notify_enter(struct wlr_surface *s, struct wlr_keyboard *kb);
+void client_send_close(Client *c);
+void client_set_border_color(Client *c, const float color[static 4]);
+void client_set_fullscreen(Client *c, int fullscreen);
+void client_set_scale(struct wlr_surface *s, float scale);
+uint32_t client_set_size(Client *c, uint32_t width, uint32_t height);
+void client_set_tiled(Client *c, uint32_t edges);
+void client_set_suspended(Client *c, int suspended);
+int client_wants_focus(Client *c);
+int client_wants_fullscreen(Client *c);
+void client_set_opacity(Client *c, float opacity);
+
+void axisnotify(struct wl_listener *listener, void *data);
+void buttonpress(struct wl_listener *listener, void *data);
+void checkidleinhibitor(struct wlr_surface *exclude);
+void cleanup(void);
+void cleanupmon(struct wl_listener *listener, void *data);
+void cleanuplisteners(void);
+void closemon(Monitor *m);
+void commitlayersurfacenotify(struct wl_listener *listener, void *data);
+void commitnotify(struct wl_listener *listener, void *data);
+void createdecoration(struct wl_listener *listener, void *data);
+void createidleinhibitor(struct wl_listener *listener, void *data);
+void createkeyboard(struct wlr_keyboard *keyboard);
+void createlayersurface(struct wl_listener *listener, void *data);
+void createlocksurface(struct wl_listener *listener, void *data);
+void createmon(struct wl_listener *listener, void *data);
+void createnotify(struct wl_listener *listener, void *data);
+void createpointer(struct wlr_pointer *pointer);
+void createpointerconstraint(struct wl_listener *listener, void *data);
+void createpopup(struct wl_listener *listener, void *data);
+void cursorconstrain(struct wlr_pointer_constraint_v1 *constraint);
+void cursorframe(struct wl_listener *listener, void *data);
+void cursorwarptohint(void);
+void destroydecoration(struct wl_listener *listener, void *data);
+void destroyidleinhibitor(struct wl_listener *listener, void *data);
+void destroylayersurfacenotify(struct wl_listener *listener, void *data);
+void destroylock(SessionLock *lock, int unlocked);
+void destroylocksurface(struct wl_listener *listener, void *data);
+void destroynotify(struct wl_listener *listener, void *data);
+void destroypointerconstraint(struct wl_listener *listener, void *data);
+void destroysessionlock(struct wl_listener *listener, void *data);
+void destroykeyboardgroup(struct wl_listener *listener, void *data);
+void fullscreennotify(struct wl_listener *listener, void *data);
+void gpureset(struct wl_listener *listener, void *data);
+void inputdevice(struct wl_listener *listener, void *data);
+void keypress(struct wl_listener *listener, void *data);
+void keypressmod(struct wl_listener *listener, void *data);
+void locksession(struct wl_listener *listener, void *data);
+void mapnotify(struct wl_listener *listener, void *data);
+void maximizenotify(struct wl_listener *listener, void *data);
+void monocle(Monitor *m);
+void motionabsolute(struct wl_listener *listener, void *data);
+void motionnotify(uint32_t time, struct wlr_input_device *device, double sx,
+                  double sy, double sx_unaccel, double sy_unaccel);
+void motionrelative(struct wl_listener *listener, void *data);
+void outputmgrapply(struct wl_listener *listener, void *data);
+void outputmgrapplyortest(struct wlr_output_configuration_v1 *config, int test);
+void outputmgrtest(struct wl_listener *listener, void *data);
+void pointerfocus(Client *c, struct wlr_surface *surface, double sx, double sy,
+                  uint32_t time);
+void powermgrsetmode(struct wl_listener *listener, void *data);
+void rendermon(struct wl_listener *listener, void *data);
+void requestdecorationmode(struct wl_listener *listener, void *data);
+void requeststartdrag(struct wl_listener *listener, void *data);
+void requestmonstate(struct wl_listener *listener, void *data);
+void run(char *startup_cmd);
+void setcursor(struct wl_listener *listener, void *data);
+void setcursorshape(struct wl_listener *listener, void *data);
+void setpsel(struct wl_listener *listener, void *data);
+void setsel(struct wl_listener *listener, void *data);
+void setup(void);
+void startdrag(struct wl_listener *listener, void *data);
+void tile(Monitor *m);
+void unlocksession(struct wl_listener *listener, void *data);
+void unmaplayersurfacenotify(struct wl_listener *listener, void *data);
+void unmapnotify(struct wl_listener *listener, void *data);
+void updatemons(struct wl_listener *listener, void *data);
+void updatetitle(struct wl_listener *listener, void *data);
+void urgent(struct wl_listener *listener, void *data);
+void virtualkeyboard(struct wl_listener *listener, void *data);
+void virtualpointer(struct wl_listener *listener, void *data);
+extern struct wl_display *dpy;
+extern int locked;
+
+extern struct wlr_pointer_constraints_v1 *pointer_constraints;
+extern struct wlr_relative_pointer_manager_v1 *relative_pointer_mgr;
+extern struct wlr_pointer_constraint_v1 *active_constraint;
+extern struct wlr_idle_notifier_v1 *idle_notifier;
+extern struct wlr_scene_tree *drag_icon;
+extern struct wlr_output_layout *output_layout;
+extern struct wlr_xcursor_manager *cursor_mgr;
+extern struct wlr_scene_tree *layers[NUM_LAYERS];
+extern const int layermap[];
+extern KeyboardGroup *kb_group;
+extern struct wlr_box sgeom;
+extern struct wlr_scene_rect *root_bg;
+extern struct wlr_scene_rect *locked_bg;
+extern struct wlr_output_manager_v1 *output_mgr;
+extern struct wlr_allocator *alloc;
+extern struct wlr_scene *scene;
+extern struct wlr_backend *backend;
+extern struct wlr_compositor *compositor;
+
+extern unsigned int cursor_mode;
+extern Client *grabc;
+extern int grabcx, grabcy;
+extern int grab_was_tiled;
+
+void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
+              LayerSurface **pl, double *nx, double *ny);
+Monitor *xytomon(double x, double y);
+Monitor *dirtomon(enum wlr_direction dir);
+Client *focustop(Monitor *m);
+void arrangelayer(Monitor *m, struct wl_list *list, struct wlr_box *usable_area,
+                  int exclusive);
+void arrangelayers(Monitor *m);
+
+extern struct wlr_session *session;
+extern struct wl_event_loop *event_loop;
+extern struct wlr_xdg_shell *xdg_shell;
+extern struct wlr_xdg_activation_v1 *activation;
+extern struct wlr_xdg_decoration_manager_v1 *xdg_decoration_mgr;
+extern struct wl_list fstack;
+extern struct wlr_idle_inhibit_manager_v1 *idle_inhibit_mgr;
+extern struct wlr_layer_shell_v1 *layer_shell;
+extern struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
+extern struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
+extern struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
+extern struct wlr_output_power_manager_v1 *power_mgr;
+extern struct wlr_session_lock_manager_v1 *session_lock_mgr;
+extern struct wlr_session_lock_v1 *cur_lock;
+#ifdef XWAYLAND
+extern struct wlr_xwayland *xwayland;
+#endif
+
+void axisnotify(struct wl_listener *listener, void *data);
+void buttonpress(struct wl_listener *listener, void *data);
+void createkeyboard(struct wlr_keyboard *keyboard);
+KeyboardGroup *createkeyboardgroup(void);
+void createpointer(struct wlr_pointer *pointer);
+void createpointerconstraint(struct wl_listener *listener, void *data);
+void cursorconstrain(struct wlr_pointer_constraint_v1 *constraint);
+void cursorframe(struct wl_listener *listener, void *data);
+void cursorwarptohint(void);
+void destroykeyboardgroup(struct wl_listener *listener, void *data);
+void destroypointerconstraint(struct wl_listener *listener, void *data);
+void inputdevice(struct wl_listener *listener, void *data);
+void keypress(struct wl_listener *listener, void *data);
+void keypressmod(struct wl_listener *listener, void *data);
+int keyrepeat(void *data);
+void motionabsolute(struct wl_listener *listener, void *data);
+void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
+                  double dy, double dx_unaccel, double dy_unaccel);
+void motionrelative(struct wl_listener *listener, void *data);
+void setcursor(struct wl_listener *listener, void *data);
+void setcursorshape(struct wl_listener *listener, void *data);
+void virtualkeyboard(struct wl_listener *listener, void *data);
+void virtualpointer(struct wl_listener *listener, void *data);
 
 #endif

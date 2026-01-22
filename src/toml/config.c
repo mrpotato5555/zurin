@@ -1,23 +1,13 @@
-/*
- * Zurin - Configuration Parser
- * Loads and parses config.toml for runtime configuration
- */
-
-#include "config.h"
 #include "toml.h"
+#include "zurin.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <wlr/types/wlr_keyboard.h>
-#include <wlr/util/log.h>
-#include <xkbcommon/xkbcommon.h>
 
-/* Global config instance */
 Config cfg = {0};
 
-/* Forward declarations for action functions (defined in main.c) */
 extern void spawn(const Arg *arg);
 extern void focusstack(const Arg *arg);
 extern void zoom(const Arg *arg);
@@ -35,10 +25,8 @@ extern void moveresize(const Arg *arg);
 extern void chvt(const Arg *arg);
 extern void setlayout(const Arg *arg);
 
-/* Dwindle layout function */
 void dwindle(Monitor *m);
 
-/* Forward declarations */
 static void parse_env(toml_table_t *conf);
 static void parse_apps(toml_table_t *conf);
 static void parse_autostart(toml_table_t *conf);
@@ -49,9 +37,6 @@ static void parse_keybinds(toml_table_t *conf);
 static void parse_mousebinds(toml_table_t *conf);
 static void setup_defaults(void);
 
-/*
- * Parse RGBA hex color string to float array
- */
 static void parse_color(const char *str, float out[4]) {
   if (!str) {
     out[0] = out[1] = out[2] = 0.0f;
@@ -73,9 +58,6 @@ static void parse_color(const char *str, float out[4]) {
   out[3] = (hex & 0xFF) / 255.0f;
 }
 
-/*
- * Parse modifier string to bitmask
- */
 uint32_t parse_modifiers(const char *str) {
   uint32_t mods = 0;
 
@@ -91,41 +73,31 @@ uint32_t parse_modifiers(const char *str) {
   return mods;
 }
 
-/*
- * Parse key name to XKB keysym
- */
 uint32_t parse_key(const char *str) {
   if (!str || !*str)
     return 0;
   return xkb_keysym_from_name(str, XKB_KEYSYM_CASE_INSENSITIVE);
 }
 
-/*
- * Setup default legacy configuration (for backward compatibility)
- */
 static void setup_defaults(void) {
-  /* Default commands */
+
   static const char *termcmd[] = {"kitty", "--single-instance", NULL};
   static const char *menucmd[] = {"wmenu-run", NULL};
 
-  /* Default layout - dwindle only */
   static Layout layouts[] = {
       {"[@]", dwindle},
-      {"><>", NULL}, /* floating */
+      {"><>", NULL},
   };
 
-  /* Default rules - empty */
   static Rule rules[] = {
       {NULL, NULL, 0, 0, -1},
   };
 
-  /* Default monitor rules */
   static MonitorRule monrules[] = {
-      /* monitor, scale, layout, rotate, x, y */
+
       {NULL, 1.0f, &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL, -1, -1},
   };
 
-/* Default keybinds */
 #define MODKEY WLR_MODIFIER_LOGO
 
   static Key keys[] = {
@@ -136,12 +108,12 @@ static void setup_defaults(void) {
       {MODKEY, XKB_KEY_Return, zoom, {0}},
       {MODKEY, XKB_KEY_Tab, killclient, {0}},
       {MODKEY, XKB_KEY_t, setlayout, {.v = &layouts[0]}},
-      {MODKEY, XKB_KEY_f, setlayout, {.v = &layouts[1]}},
-      {MODKEY, XKB_KEY_space, setlayout, {0}},
       {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_space, togglefloating, {0}},
-      {MODKEY, XKB_KEY_e, togglefullscreen, {0}},
+      {MODKEY, XKB_KEY_space, setlayout, {0}},
+      {MODKEY, XKB_KEY_f, togglefullscreen, {0}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_f, setlayout, {.v = &layouts[1]}},
       {MODKEY, XKB_KEY_0, view, {.ui = ~0}},
-      /* Workspace switching (Super+1-9) */
+
       {MODKEY, XKB_KEY_1, view, {.ui = 1 << 0}},
       {MODKEY, XKB_KEY_2, view, {.ui = 1 << 1}},
       {MODKEY, XKB_KEY_3, view, {.ui = 1 << 2}},
@@ -151,44 +123,73 @@ static void setup_defaults(void) {
       {MODKEY, XKB_KEY_7, view, {.ui = 1 << 6}},
       {MODKEY, XKB_KEY_8, view, {.ui = 1 << 7}},
       {MODKEY, XKB_KEY_9, view, {.ui = 1 << 8}},
-      /* Move window to workspace (Super+Shift+1-9) - PT keyboard symbols */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_exclam,
-       tag,
-       {.ui = 1 << 0}}, /* Shift+1 = ! */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_quotedbl,
-       tag,
-       {.ui = 1 << 1}}, /* Shift+2 = " */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_numbersign,
-       tag,
-       {.ui = 1 << 2}}, /* Shift+3 = # */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_dollar,
-       tag,
-       {.ui = 1 << 3}}, /* Shift+4 = $ */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_percent,
-       tag,
-       {.ui = 1 << 4}}, /* Shift+5 = % */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_ampersand,
-       tag,
-       {.ui = 1 << 5}}, /* Shift+6 = & */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_slash,
-       tag,
-       {.ui = 1 << 6}}, /* Shift+7 = / */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_parenleft,
-       tag,
-       {.ui = 1 << 7}}, /* Shift+8 = ( */
-      {MODKEY | WLR_MODIFIER_SHIFT,
-       XKB_KEY_parenright,
-       tag,
-       {.ui = 1 << 8}}, /* Shift+9 = ) */
+
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_exclam, tag, {.ui = 1 << 0}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_quotedbl, tag, {.ui = 1 << 1}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_numbersign, tag, {.ui = 1 << 2}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_dollar, tag, {.ui = 1 << 3}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_percent, tag, {.ui = 1 << 4}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_ampersand, tag, {.ui = 1 << 5}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_slash, tag, {.ui = 1 << 6}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_parenleft, tag, {.ui = 1 << 7}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_parenright, tag, {.ui = 1 << 8}},
       {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_M, quit, {0}},
+
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F1, chvt, {.ui = 1}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F2, chvt, {.ui = 2}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F3, chvt, {.ui = 3}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F4, chvt, {.ui = 4}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F5, chvt, {.ui = 5}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F6, chvt, {.ui = 6}},
+       
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_1,
+       chvt,
+       {.ui = 1}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_2,
+       chvt,
+       {.ui = 2}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_3,
+       chvt,
+       {.ui = 3}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_4,
+       chvt,
+       {.ui = 4}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_5,
+       chvt,
+       {.ui = 5}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_6,
+       chvt,
+       {.ui = 6}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_7,
+       chvt,
+       {.ui = 7}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_8,
+       chvt,
+       {.ui = 8}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_9,
+       chvt,
+       {.ui = 9}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_10,
+       chvt,
+       {.ui = 10}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_11,
+       chvt,
+       {.ui = 11}},
+      {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
+       XKB_KEY_XF86Switch_VT_12,
+       chvt,
+       {.ui = 12}},
   };
 
   static Button buttons[] = {
@@ -197,7 +198,6 @@ static void setup_defaults(void) {
       {MODKEY, BTN_RIGHT, moveresize, {.ui = CurResize}},
   };
 
-  /* Apply defaults */
   cfg.sloppyfocus = 1;
   cfg.bypass_surface_visibility = 0;
   cfg.borderpx = 2;
@@ -240,17 +240,13 @@ static void setup_defaults(void) {
   cfg.xkb_rules.variant = "";
   cfg.xkb_rules.options = "";
 
-  cfg.log_level = WLR_INFO; /* Enable INFO level logging */
+  cfg.log_level = WLR_INFO;
 }
 
-/*
- * Try to open config from multiple locations
- */
 static FILE *try_open_config(char *resolved_path, size_t path_size) {
   FILE *fp = NULL;
   const char *home = getenv("HOME");
 
-  /* 1. Try ~/.config/zurin/config.toml */
   if (home) {
     snprintf(resolved_path, path_size, "%s/.config/zurin/config.toml", home);
     fp = fopen(resolved_path, "r");
@@ -258,7 +254,6 @@ static FILE *try_open_config(char *resolved_path, size_t path_size) {
       return fp;
   }
 
-  /* 2. Try XDG_CONFIG_HOME/zurin/config.toml */
   const char *xdg_config = getenv("XDG_CONFIG_HOME");
   if (xdg_config) {
     snprintf(resolved_path, path_size, "%s/zurin/config.toml", xdg_config);
@@ -267,13 +262,11 @@ static FILE *try_open_config(char *resolved_path, size_t path_size) {
       return fp;
   }
 
-  /* 3. Try ./config.toml (current directory) */
   snprintf(resolved_path, path_size, "./config.toml");
   fp = fopen(resolved_path, "r");
   if (fp)
     return fp;
 
-  /* 4. Try /etc/zurin/config.toml (system-wide) */
   snprintf(resolved_path, path_size, "/etc/zurin/config.toml");
   fp = fopen(resolved_path, "r");
   if (fp)
@@ -282,24 +275,19 @@ static FILE *try_open_config(char *resolved_path, size_t path_size) {
   return NULL;
 }
 
-/*
- * Load configuration from TOML file
- */
 int config_load(const char *path) {
-  /* Always setup defaults first */
+
   setup_defaults();
 
   char resolved_path[512];
   FILE *fp = NULL;
 
-  /* If a specific path is provided, try that first */
   if (path && path[0]) {
     strncpy(resolved_path, path, sizeof(resolved_path) - 1);
     resolved_path[sizeof(resolved_path) - 1] = '\0';
     fp = fopen(resolved_path, "r");
   }
 
-  /* If not found, search standard locations */
   if (!fp) {
     fp = try_open_config(resolved_path, sizeof(resolved_path));
   }
@@ -307,7 +295,7 @@ int config_load(const char *path) {
   if (!fp) {
     fprintf(stderr, "Zurin: No config file found (using defaults)\n");
     fprintf(stderr, "  Searched: ~/.config/zurin/config.toml, ./config.toml\n");
-    return 0; /* Not fatal - use defaults */
+    return 0;
   }
 
   char errbuf[256];
@@ -319,11 +307,9 @@ int config_load(const char *path) {
     return -1;
   }
 
-  /* Store config path for reload */
   free(cfg.config_path);
   cfg.config_path = strdup(resolved_path);
 
-  /* Parse TOML sections (these override defaults) */
   parse_env(conf);
   parse_apps(conf);
   parse_autostart(conf);
@@ -548,17 +534,154 @@ static void parse_keyboard(toml_table_t *conf) {
   }
 }
 
-static void parse_keybinds(toml_table_t *conf) {
-  /* Note: keybinds are parsed for future use with action dispatch
-   * Currently using hardcoded defaults for compatibility */
-  (void)conf;
+static void (*get_action_func(const char *name))(const Arg *arg) {
+  if (strcmp(name, "spawn") == 0)
+    return spawn;
+  if (strcmp(name, "focusstack") == 0)
+    return focusstack;
+  if (strcmp(name, "zoom") == 0)
+    return zoom;
+  if (strcmp(name, "view") == 0)
+    return view;
+  if (strcmp(name, "workspace") == 0)
+    return view;
+  if (strcmp(name, "kill") == 0 || strcmp(name, "killclient") == 0)
+    return killclient;
+  if (strcmp(name, "toggle_floating") == 0 ||
+      strcmp(name, "togglefloating") == 0)
+    return togglefloating;
+  if (strcmp(name, "fullscreen") == 0 || strcmp(name, "togglefullscreen") == 0)
+    return togglefullscreen;
+  if (strcmp(name, "tag") == 0 || strcmp(name, "move_to_workspace") == 0)
+    return tag;
+  if (strcmp(name, "toggletag") == 0)
+    return toggletag;
+  if (strcmp(name, "toggleview") == 0)
+    return toggleview;
+  if (strcmp(name, "focusmon") == 0)
+    return focusmon;
+  if (strcmp(name, "tagmon") == 0)
+    return tagmon;
+  if (strcmp(name, "quit") == 0)
+    return quit;
+  if (strcmp(name, "chvt") == 0)
+    return chvt;
+  if (strcmp(name, "setlayout") == 0)
+    return setlayout;
+  return NULL;
 }
 
-static void parse_mousebinds(toml_table_t *conf) {
-  /* Note: mouse binds are parsed for future use
-   * Currently using hardcoded defaults for compatibility */
-  (void)conf;
+static void parse_keybinds(toml_table_t *conf) {
+  toml_table_t *keys = toml_table_in(conf, "keybinds");
+  if (!keys)
+    return;
+
+  int count = toml_table_nkval(keys);
+  if (count <= 0)
+    return;
+
+  int old_count = cfg.keys_count;
+  int new_count = old_count + count;
+
+  Key *new_keys = calloc(new_count, sizeof(Key));
+
+   
+  int added = 0;
+  for (int i = 0;; i++) {
+    const char *keystr = toml_key_in(keys, i);
+    if (!keystr)
+      break;
+
+    toml_datum_t val = toml_string_in(keys, keystr);
+    if (!val.ok)
+      continue;
+
+    Key *k = &new_keys[added];
+
+    char *kdup = strdup(keystr);
+    char *token = strtok(kdup, "+");
+    uint32_t mod = 0;
+    while (token) {
+      char *next = strtok(NULL, "+");
+      if (next) {
+        mod |= parse_modifiers(token);
+      } else {
+        k->keysym = parse_key(token);
+      }
+      token = next;
+    }
+    k->mod = mod;
+    free(kdup);
+
+    char *vdup = strdup(val.u.s);
+    char *cmd = strtok(vdup, " ");
+    char *argstr = strtok(NULL, "");
+
+    k->func = get_action_func(cmd);
+
+    printf("DEBUG: Parsed TOML key: %s (Mod: %x, Key: %x) -> Action: %s (Func: "
+           "%p)\n",
+           keystr, k->mod, k->keysym, cmd, k->func);
+
+    if (k->func) {
+      if (strcmp(cmd, "spawn") == 0 && argstr) {
+        char *cmd_to_parse = strdup(argstr);
+
+        if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+          free(cmd_to_parse);
+          cmd_to_parse = strdup(cfg.terminal);
+        } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
+          free(cmd_to_parse);
+          cmd_to_parse = strdup(cfg.menu);
+        }
+
+        int argc = 0;
+        char *tmp = strdup(cmd_to_parse);
+        char *t = strtok(tmp, " ");
+        while (t) {
+          argc++;
+          t = strtok(NULL, " ");
+        }
+        free(tmp);
+
+        char **argv = calloc(argc + 2, sizeof(char *));
+        int ac = 0;
+        char *p = strtok(cmd_to_parse, " ");
+        while (p) {
+          argv[ac++] = strdup(p);
+          p = strtok(NULL, " ");
+        }
+        k->arg.v = (const void *)argv;
+        free(cmd_to_parse);
+      } else if (strcmp(cmd, "workspace") == 0 && argstr) {
+        int ws = atoi(argstr);
+        if (ws >= 1 && ws <= 10)
+          k->arg.ui = 1 << (ws - 1);
+      } else if (strcmp(cmd, "move_to_workspace") == 0 && argstr) {
+        int ws = atoi(argstr);
+        if (ws >= 1 && ws <= 10)
+          k->arg.ui = 1 << (ws - 1);
+      } else if (strcmp(cmd, "chvt") == 0 && argstr) {
+        k->arg.ui = atoi(argstr);
+      } else if (argstr) {
+        k->arg.ui = atoi(argstr);
+      }
+    }
+
+    free(vdup);
+    added++;
+  }
+
+   
+  if (cfg.keys && old_count > 0) {
+    memcpy(&new_keys[added], cfg.keys, old_count * sizeof(Key));
+  }
+
+  cfg.keys = new_keys;
+  cfg.keys_count = added + old_count;
 }
+
+static void parse_mousebinds(toml_table_t *conf) { (void)conf; }
 
 void config_apply_env(void) {
   for (size_t i = 0; i < cfg.env_count; i++) {

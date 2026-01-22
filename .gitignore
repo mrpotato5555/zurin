@@ -30,6 +30,7 @@ install_manifest.txt
 # IDE and Editor files
 .vscode/
 .idea/
+.cache/
 .vs/
 *.swp
 *~

@@ -21,8 +21,8 @@ extern struct wlr_renderer *drw;
 static void registry_event_global(void *data, uint32_t id, uint32_t permissions,
                                   const char *type, uint32_t version,
                                   const struct spa_dict *props) {
-  /* We can use this to find nodes if we needed to connect to specific ones,
-   * but we are a producer, so we create our own nodes. */
+  
+ 
 }
 
 static const struct pw_registry_events registry_events = {
@@ -32,7 +32,7 @@ static const struct pw_registry_events registry_events = {
 
 static int pw_loop_handler(int fd, uint32_t mask, void *data) {
   PortalManager *pm = data;
-  /* Log removed for performance */
+   
 
   int res = pw_loop_iterate(pm->pw_loop, 0);
   if (res < 0) {
@@ -41,7 +41,7 @@ static int pw_loop_handler(int fd, uint32_t mask, void *data) {
   return 0;
 }
 
-/* Timer removed */
+ 
 
 int init_screencast(PortalManager *pm, struct wl_event_loop *loop) {
   pm->pw_loop = pw_loop_new(NULL);
@@ -67,10 +67,10 @@ int init_screencast(PortalManager *pm, struct wl_event_loop *loop) {
   pw_registry_add_listener(registry, &pm->pw_registry_listener,
                            &registry_events, pm);
 
-  /* Hook up PipeWire loop to Wayland event loop */
+   
   int fd = pw_loop_get_fd(pm->pw_loop);
 
-  /* Log removed */
+   
 
   if (fd >= 0) {
     wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, pw_loop_handler, pm);
@@ -81,18 +81,18 @@ int init_screencast(PortalManager *pm, struct wl_event_loop *loop) {
   return 0;
 }
 
-/* Stream events */
+ 
 static void on_stream_state_changed(void *data, enum pw_stream_state old,
                                     enum pw_stream_state state,
                                     const char *error) {
   struct Session *session = data;
-  /* File logging */
+   
 
   if (state == PW_STREAM_STATE_STREAMING || state == PW_STREAM_STATE_PAUSED) {
     if (session->node_id == SPA_ID_INVALID || session->node_id == 0) {
       session->node_id = pw_stream_get_node_id(session->stream);
 
-      /* Send delayed DBus reply if pending */
+       
       reply_session_start(session);
     }
   }
@@ -115,7 +115,7 @@ static void on_stream_param_changed(void *data, uint32_t id,
   if (param == NULL || id != SPA_PARAM_Format)
     return;
 
-  /* Parse the negotiated format */
+   
   struct spa_video_info_raw info = {0};
   if (spa_format_video_raw_parse(param, &info) < 0) {
     fprintf(stderr, "Portal: Failed to parse negotiated format\n");
@@ -125,8 +125,8 @@ static void on_stream_param_changed(void *data, uint32_t id,
   session->width = info.size.width;
   session->height = info.size.height;
   session->format = info.format;
-  /* Stride might need to be aligned, but usually 4 * width is safe for simple
-   * formats */
+  
+ 
   session->stride = session->width * 4;
 
   FILE *f2 = fopen("/tmp/zurin-portal.log", "a");
@@ -136,7 +136,7 @@ static void on_stream_param_changed(void *data, uint32_t id,
     fclose(f2);
   }
 
-  /* Configure buffers - only when format (id=4) is negotiated */
+   
   if (id == SPA_PARAM_Format) {
     uint8_t buffer[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
@@ -161,7 +161,7 @@ static void on_stream_add_buffer(void *data, struct pw_buffer *buffer) {
 
   uint32_t size = session->stride * session->height;
 
-  /* Create a memfd for the buffer */
+   
   int fd = memfd_create("zurin-screenshare", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (fd < 0) {
     fprintf(stderr, "Portal: memfd_create failed: %s\n", strerror(errno));
@@ -197,7 +197,7 @@ static void on_stream_add_buffer(void *data, struct pw_buffer *buffer) {
 }
 
 static void on_stream_remove_buffer(void *data, struct pw_buffer *buffer) {
-  (void)data; /* unused */
+  (void)data;  
   struct spa_buffer *buf = buffer->buffer;
   struct spa_data *d = buf->datas;
 
@@ -219,14 +219,14 @@ static const struct pw_stream_events stream_events = {
     .remove_buffer = on_stream_remove_buffer,
 };
 
-/* Timer driving is replaced by event driving */
+ 
 
 static void on_output_commit(struct wl_listener *listener, void *data) {
   struct Session *session = wl_container_of(listener, session, output_commit);
   struct wlr_output_event_commit *event = data;
 
-  /* Check if we have a new buffer to capture */
-  /* Log every commit for debugging */
+   
+   
 
   if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) {
     return;
@@ -239,27 +239,27 @@ static void on_output_commit(struct wl_listener *listener, void *data) {
     return;
   }
 
-  /* Rate limit based on timestamp or just capture every frame */
-  /* For now, capture every frame committed */
+   
+   
 
   struct pw_buffer *pw_buf = pw_stream_dequeue_buffer(session->stream);
   if (!pw_buf) {
-    /* No buffers available, skip frame */
+     
     return;
   }
 
   struct spa_buffer *spa_buf = pw_buf->buffer;
   if (!spa_buf->datas[0].data) {
-    /* Should be mapped */
+     
     pw_stream_queue_buffer(session->stream, pw_buf);
     return;
   }
 
   void *dst = spa_buf->datas[0].data;
-  /* Use session stride, as buffer stride might not be set yet */
+   
   uint32_t stride = session->stride;
 
-  /* Create texture from buffer to read pixels */
+   
   struct wlr_texture *texture = wlr_texture_from_buffer(drw, buffer);
   if (!texture) {
     fprintf(stderr, "Portal: Failed to create texture from buffer\n");
@@ -268,9 +268,9 @@ static void on_output_commit(struct wl_listener *listener, void *data) {
     return;
   }
 
-  /* Read pixels */
-  /* Note: This is a blocking CPU readback. I should use DMABuf export if
-   * supported */
+   
+  
+ 
   struct wlr_texture_read_pixels_options opts = {
       .data = dst,
       .stride = stride,
@@ -283,7 +283,7 @@ static void on_output_commit(struct wl_listener *listener, void *data) {
     opts.format = DRM_FORMAT_XRGB8888;
   }
 
-  /* Handle stride mismatch if necessary, or let wlr handle it */
+   
   bool ok = wlr_texture_read_pixels(texture, &opts);
   wlr_texture_destroy(texture);
 
@@ -294,12 +294,12 @@ static void on_output_commit(struct wl_listener *listener, void *data) {
     return;
   }
 
-  /* Update buffer info */
+   
   spa_buf->datas[0].chunk->offset = 0;
   spa_buf->datas[0].chunk->size = session->height * stride;
   spa_buf->datas[0].chunk->stride = stride;
 
-  /* Add metadata */
+   
   struct spa_meta_header *h;
   if ((h = spa_buffer_find_meta_data(spa_buf, SPA_META_Header, sizeof(*h)))) {
     struct timespec now;
@@ -318,8 +318,8 @@ int start_screencast(struct Session *session) {
 
   PortalManager *pm = session->pm;
 
-  /* Find output */
-  Monitor *m = selmon; /* Use selected monitor from main compositor */
+   
+  Monitor *m = selmon;  
   if (m && m->wlr_output) {
     session->output = m->wlr_output;
     session->width = session->output->width;
@@ -327,18 +327,18 @@ int start_screencast(struct Session *session) {
     fprintf(stderr, "Portal: Capturing output %s (%ux%u)\n",
             session->output->name, session->width, session->height);
   } else {
-    /* Fallback defaults */
+     
     fprintf(stderr, "Portal: No output found, using default 1920x1080\n");
     session->width = 1920;
     session->height = 1080;
   }
 
   session->stride = session->width * 4;
-  /* Use DRM format compatible with wlroots (usually ARGB8888 which maps to
-   * BGRx/BGRA in PipeWire terms) */
-  session->format = SPA_VIDEO_FORMAT_RGBA; /* Default */
+  
+ 
+  session->format = SPA_VIDEO_FORMAT_RGBA;  
 
-  /* Create stream */
+   
   struct pw_properties *props = pw_properties_new(
       PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture",
       PW_KEY_MEDIA_ROLE, "Screen", PW_KEY_MEDIA_CLASS, "Video/Source", NULL);
@@ -352,7 +352,7 @@ int start_screencast(struct Session *session) {
   pw_stream_add_listener(session->stream, &session->stream_listener,
                          &stream_events, session);
 
-  /* Build format */
+   
   uint8_t buffer[1024];
   struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 
@@ -365,13 +365,13 @@ int start_screencast(struct Session *session) {
       SPA_POD_Rectangle(&SPA_RECTANGLE(session->width, session->height)),
       SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&SPA_FRACTION(30, 1)));
 
-  /* Enable Metadata */
+   
   params[1] = spa_pod_builder_add_object(
       &b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type,
       SPA_POD_Id(SPA_META_Header), SPA_PARAM_META_size,
       SPA_POD_Int(sizeof(struct spa_meta_header)));
 
-  /* Enable Buffers */
+   
   params[2] = spa_pod_builder_add_object(
       &b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
       SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(8, 2, 64),
@@ -380,9 +380,9 @@ int start_screencast(struct Session *session) {
       SPA_POD_Int(session->stride), SPA_PARAM_BUFFERS_dataType,
       SPA_POD_Int(1 << SPA_DATA_MemFd));
 
-  /* Connect stream */
-  /* ALLOC_BUFFERS tells PipeWire to allocate buffers, which we then configure
-   * in add_buffer */
+   
+  
+ 
   int res =
       pw_stream_connect(session->stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
                         PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_MAP_BUFFERS |
@@ -394,7 +394,7 @@ int start_screencast(struct Session *session) {
     return -1;
   }
 
-  /* Listen to output commit */
+   
   if (session->output) {
     session->output_commit.notify = on_output_commit;
     wl_signal_add(&session->output->events.commit, &session->output_commit);

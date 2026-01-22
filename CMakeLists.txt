@@ -79,14 +79,23 @@ add_custom_target(protocols ALL DEPENDS ${PROTOCOL_HEADERS})
 # Source files
 set(SOURCES
     src/main.c
-    src/config.c
+    src/input.c
+    src/monitor.c
+    src/layers.c
+    src/window.c
+    src/globals.c
+    src/client.c
     src/util.c
-    src/toml.c
+    src/toml/toml.c
+    src/toml/config.c
     src/layout/dwindle.c
     src/portal/portal.c
     src/portal/screencast.c
     src/portal/dbus_interfaces.c
 )
+
+
+
 
 # Create executable
 add_executable(zurin ${SOURCES})
@@ -98,6 +107,8 @@ target_include_directories(zurin PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/include/protocols
     ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/toml
+    ${CMAKE_SOURCE_DIR}/src/layout
     ${WAYLAND_SERVER_INCLUDE_DIRS}
     ${WLROOTS_INCLUDE_DIRS}
     ${XKBCOMMON_INCLUDE_DIRS}

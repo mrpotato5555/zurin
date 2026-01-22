@@ -23,10 +23,8 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
   portal.backend = backend;
   wl_list_init(&portal.sessions);
 
-  /* Initialize PipeWire */
   pw_init(NULL, NULL);
 
-  /* Connect to User Bus */
   ret = sd_bus_open_user(&portal.bus);
   if (ret < 0) {
     fprintf(stderr, "Portal: Failed to connect to user bus: %s\n",
@@ -34,7 +32,6 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
     return -1;
   }
 
-  /* Request name: org.freedesktop.impl.portal.desktop.zurin */
   ret = sd_bus_request_name(portal.bus,
                             "org.freedesktop.impl.portal.desktop.zurin", 0);
   if (ret < 0) {
@@ -43,7 +40,6 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
     return -1;
   }
 
-  /* Initialize subcomponents */
   if (init_dbus_interfaces(&portal) < 0) {
     return -1;
   }
@@ -52,8 +48,6 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
     return -1;
   }
 
-  /* Since we are in the compositor thread, we need to integrate sd-bus fd into
-   * wl_event_loop */
   int fd = sd_bus_get_fd(portal.bus);
   if (fd >= 0) {
     wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, bus_handler, &portal);
