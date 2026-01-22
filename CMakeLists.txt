@@ -85,6 +85,7 @@ set(SOURCES
     src/window.c
     src/globals.c
     src/client.c
+    src/wallpaper.c
     src/util.c
     src/toml/toml.c
     src/toml/config.c
@@ -92,10 +93,12 @@ set(SOURCES
     src/portal/portal.c
     src/portal/screencast.c
     src/portal/dbus_interfaces.c
+    src/ipc.c
 )
 
-
-
+# Option for building zbus client
+option(BUILD_ZBUS "Build zbus IPC client" ON)
+message(STATUS "  Zbus: ${BUILD_ZBUS}")
 
 # Create executable
 add_executable(zurin ${SOURCES})
@@ -167,6 +170,85 @@ target_link_directories(zurin PRIVATE
 # Install
 install(TARGETS zurin RUNTIME DESTINATION bin)
 
+# Build zbus IPC client
+if(BUILD_ZBUS)
+    add_executable(zbus src/clients/zbus.c)
+    target_compile_options(zbus PRIVATE -Wall -Wextra)
+    install(TARGETS zbus RUNTIME DESTINATION bin)
+endif()
+
+# Build zbg wallpaper client
+pkg_check_modules(WAYLAND_CLIENT REQUIRED wayland-client)
+
+# Generate client-side protocol code for zbg
+set(ZBG_PROTOCOL_DIR ${CMAKE_BINARY_DIR}/protocols)
+file(MAKE_DIRECTORY ${ZBG_PROTOCOL_DIR})
+
+add_custom_command(
+    OUTPUT ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.c
+    COMMAND ${WAYLAND_SCANNER} private-code
+        ${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml
+        ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.c
+    DEPENDS ${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml
+)
+
+add_custom_command(
+    OUTPUT ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.h
+    COMMAND ${WAYLAND_SCANNER} client-header
+        ${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml
+        ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.h
+    DEPENDS ${CMAKE_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml
+)
+
+add_custom_command(
+    OUTPUT ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.c
+    COMMAND ${WAYLAND_SCANNER} private-code
+        ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+        ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.c
+    DEPENDS ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+)
+
+add_custom_command(
+    OUTPUT ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.h
+    COMMAND ${WAYLAND_SCANNER} client-header
+        ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+        ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.h
+    DEPENDS ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+)
+
+# Create a target for zbg protocol headers
+add_custom_target(zbg_protocols DEPENDS
+    ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.h
+    ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.c
+    ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.h
+    ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.c
+)
+
+add_executable(zbg
+    src/clients/zbg.c
+    ${ZBG_PROTOCOL_DIR}/wlr-layer-shell-unstable-v1-protocol.c
+    ${ZBG_PROTOCOL_DIR}/xdg-shell-protocol.c
+)
+
+add_dependencies(zbg zbg_protocols)
+
+target_include_directories(zbg PRIVATE
+    ${ZBG_PROTOCOL_DIR}
+    ${WAYLAND_CLIENT_INCLUDE_DIRS}
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(zbg PRIVATE
+    ${WAYLAND_CLIENT_LIBRARIES}
+    rt
+    m
+)
+
+target_compile_definitions(zbg PRIVATE _POSIX_C_SOURCE=200809L)
+target_compile_options(zbg PRIVATE -Wall -Wextra)
+
+install(TARGETS zbg RUNTIME DESTINATION bin)
+
 # Install portal configuration
 install(FILES extra/zurin.portal DESTINATION share/xdg-desktop-portal/portals)
 install(FILES extra/zurin-portals.conf DESTINATION share/xdg-desktop-portal)
@@ -176,4 +258,5 @@ message(STATUS "")
 message(STATUS "Zurin ${PROJECT_VERSION}")
 message(STATUS "  XWayland: ${ENABLE_XWAYLAND}")
 message(STATUS "  Debug: ${DEBUG_MODE}")
+message(STATUS "  Zbus: ${BUILD_ZBUS}")
 message(STATUS "")

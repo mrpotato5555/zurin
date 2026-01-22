@@ -8,7 +8,10 @@
  * the Wayland display, wlroots backend, and event loop.
  */
 
+#include "ipc.h"
 #include "zurin.h"
+
+void reload_wallpaper(void);
 
 void commitpopup(struct wl_listener *listener, void *data);
 void destroydragicon(struct wl_listener *listener, void *data);
@@ -63,6 +66,7 @@ static struct wl_listener xwayland_ready = {.notify = xwaylandready};
 #endif
 
 void cleanup(void) {
+  ipc_cleanup();
   cleanuplisteners();
 #ifdef XWAYLAND
   wlr_xwayland_destroy(xwayland);
@@ -138,6 +142,9 @@ void run(char *startup_cmd) {
   setenv("XDG_SESSION_TYPE", "wayland", 1);
   setenv("XDG_SESSION_DESKTOP", "zurin", 1);
   setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+
+  // Initialize wallpaper after display is ready
+  reload_wallpaper();
 
   if (fork() == 0) {
     execlp("dbus-update-activation-environment",
@@ -343,6 +350,10 @@ void setup(void) {
             "failed to setup XWayland X server, continuing without it\n");
   }
 #endif
+
+  if (ipc_init(dpy) < 0) {
+    fprintf(stderr, "Failed to initialize IPC\n");
+  }
 }
 
 int main(int argc, char *argv[]) {

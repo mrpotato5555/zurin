@@ -21,6 +21,8 @@ gaps_out = 10
 border_width = 2
 active_border_color = "0x005577ff"
 inactive_border_color = "0x444444ff"
+wallpaper = "~/.config/wallpaper.jpg"
+wallpaper_mode = 0
 
 [settings.keyboard]
 layout = "pt"

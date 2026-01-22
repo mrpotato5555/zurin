@@ -79,6 +79,21 @@ uint32_t parse_key(const char *str) {
   return xkb_keysym_from_name(str, XKB_KEYSYM_CASE_INSENSITIVE);
 }
 
+static char *expand_path(const char *path) {
+  if (!path)
+    return NULL;
+  if (path[0] == '~') {
+    const char *home = getenv("HOME");
+    if (home) {
+      size_t len = strlen(home) + strlen(path);
+      char *expanded = malloc(len);
+      snprintf(expanded, len, "%s%s", home, path + 1);
+      return expanded;
+    }
+  }
+  return strdup(path);
+}
+
 static void setup_defaults(void) {
 
   static const char *termcmd[] = {"kitty", "--single-instance", NULL};
@@ -141,7 +156,7 @@ static void setup_defaults(void) {
       {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F4, chvt, {.ui = 4}},
       {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F5, chvt, {.ui = 5}},
       {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT, XKB_KEY_F6, chvt, {.ui = 6}},
-       
+
       {WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT,
        XKB_KEY_XF86Switch_VT_1,
        chvt,
@@ -353,18 +368,48 @@ static void parse_env(toml_table_t *conf) {
 }
 
 static void parse_apps(toml_table_t *conf) {
+  // Set defaults first
+  cfg.terminal = strdup("kitty --single-instance");
+  cfg.menu = strdup("wmenu-run");
+
   toml_table_t *apps = toml_table_in(conf, "apps");
-  if (!apps) {
-    cfg.terminal = strdup("kitty --single-instance");
-    cfg.menu = strdup("wmenu-run");
+  if (!apps)
     return;
+
+  // Count string keys in [apps] section
+  int count = 0;
+  for (int i = 0; toml_key_in(apps, i) != NULL; i++) {
+    count++;
   }
 
-  toml_datum_t terminal = toml_string_in(apps, "terminal");
-  cfg.terminal = terminal.ok ? terminal.u.s : strdup("kitty --single-instance");
+  if (count <= 0)
+    return;
 
-  toml_datum_t menu = toml_string_in(apps, "menu");
-  cfg.menu = menu.ok ? menu.u.s : strdup("wmenu-run");
+  cfg.apps = calloc(count, sizeof(App));
+  cfg.apps_count = 0;
+
+  for (int i = 0;; i++) {
+    const char *key = toml_key_in(apps, i);
+    if (!key)
+      break;
+
+    toml_datum_t cmd = toml_string_in(apps, key);
+    if (cmd.ok) {
+      cfg.apps[cfg.apps_count].name = strdup(key);
+      cfg.apps[cfg.apps_count].command = cmd.u.s;
+      cfg.apps_count++;
+
+      // Update legacy pointers
+      if (strcmp(key, "terminal") == 0) {
+        free(cfg.terminal);
+        cfg.terminal = strdup(cmd.u.s);
+      }
+      if (strcmp(key, "menu") == 0) {
+        free(cfg.menu);
+        cfg.menu = strdup(cmd.u.s);
+      }
+    }
+  }
 }
 
 static void parse_autostart(toml_table_t *conf) {
@@ -490,6 +535,21 @@ static void parse_appearance(toml_table_t *conf) {
   if (opacity_inactive.ok) {
     cfg.appearance.inactive_opacity = (float)opacity_inactive.u.d;
   }
+
+  // Wallpaper
+  toml_datum_t wp = toml_string_in(appearance, "wallpaper");
+  if (wp.ok) {
+    cfg.appearance.wallpaper_path = expand_path(wp.u.s);
+    free(wp.u.s);
+  } else {
+    cfg.appearance.wallpaper_path = NULL;
+  }
+
+  cfg.appearance.wallpaper_mode = 0; // default fill
+  toml_datum_t wpm = toml_int_in(appearance, "wallpaper_mode");
+  if (wpm.ok) {
+    cfg.appearance.wallpaper_mode = (int)wpm.u.i;
+  }
 }
 
 static void parse_keyboard(toml_table_t *conf) {
@@ -585,7 +645,6 @@ static void parse_keybinds(toml_table_t *conf) {
 
   Key *new_keys = calloc(new_count, sizeof(Key));
 
-   
   int added = 0;
   for (int i = 0;; i++) {
     const char *keystr = toml_key_in(keys, i);
@@ -672,7 +731,6 @@ static void parse_keybinds(toml_table_t *conf) {
     added++;
   }
 
-   
   if (cfg.keys && old_count > 0) {
     memcpy(&new_keys[added], cfg.keys, old_count * sizeof(Key));
   }

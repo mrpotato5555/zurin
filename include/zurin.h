@@ -389,6 +389,8 @@ typedef struct {
   float background_color[4];
   float active_opacity;
   float inactive_opacity;
+  char *wallpaper_path;
+  int wallpaper_mode;
 } AppearanceConfig;
 
 typedef struct {
@@ -416,6 +418,11 @@ typedef struct {
 } Mousebind;
 
 typedef struct {
+  char *name;
+  char *command;
+} App;
+
+typedef struct {
   char *command;
   int once;
 } AutostartCmd;
@@ -428,6 +435,8 @@ typedef struct {
   size_t env_count;
   AutostartCmd *autostart;
   size_t autostart_count;
+  App *apps;
+  size_t apps_count;
   MonitorConfig *monitors;
   size_t monitor_count;
   AppearanceConfig appearance;
