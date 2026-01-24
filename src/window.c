@@ -1075,6 +1075,9 @@ void zoom(const Arg *arg) {
 }
 
 #ifdef XWAYLAND
+void dissociatex11(struct wl_listener *listener, void *data);
+void sethints(struct wl_listener *listener, void *data);
+
 void activatex11(struct wl_listener *listener, void *data) {
   Client *c = wl_container_of(listener, c, activate);
 

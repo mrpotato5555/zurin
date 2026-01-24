@@ -22,6 +22,7 @@ static int ipc_handle_connection(int fd, uint32_t mask, void *data);
 /* ========================================================================== */
 
 static void cmd_workspaces(int fd);
+static void cmd_workspace_set(int fd, char *args);
 static void cmd_monitors(int fd);
 static void cmd_clients(int fd);
 static void cmd_apps(int fd);
@@ -164,6 +165,18 @@ static int ipc_handle_connection(int fd, uint32_t mask, void *data) {
 
   if (strcmp(cmd, "workspaces") == 0) {
     cmd_workspaces(client_fd);
+  } else if (strcmp(cmd, "workspace") == 0) {
+    // Handle "workspace list" and "workspace set N"
+    if (!args) {
+      ipc_send(client_fd, "ERR: usage: workspace list | workspace set N\n");
+    } else if (strcmp(args, "list") == 0) {
+      cmd_workspaces(client_fd);
+    } else if (strncmp(args, "set ", 4) == 0) {
+      cmd_workspace_set(client_fd, args + 4);
+    } else {
+      // Try direct number
+      cmd_workspace_set(client_fd, args);
+    }
   } else if (strcmp(cmd, "monitors") == 0) {
     cmd_monitors(client_fd);
   } else if (strcmp(cmd, "clients") == 0) {
@@ -223,6 +236,25 @@ static void cmd_workspaces(int fd) {
     }
   }
   ipc_send(fd, "]\n");
+}
+
+static void cmd_workspace_set(int fd, char *args) {
+  if (!args) {
+    ipc_send(fd, "ERR: missing workspace number\n");
+    return;
+  }
+
+  int ws = atoi(args);
+  if (ws < 1 || ws > TAGCOUNT) {
+    ipc_send(fd, "ERR: invalid workspace (1-10)\n");
+    return;
+  }
+
+  // Switch to workspace
+  Arg a = {.ui = 1 << (ws - 1)};
+  view(&a);
+
+  ipc_send(fd, "OK\n");
 }
 
 static void cmd_monitors(int fd) {
