@@ -13,7 +13,8 @@ terminal = "kitty --single-instance"
 [monitors]
 # Monitor configuration
 # Format: name = { width, height, refresh_rate, scale, x, y }
-eDP-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 1.0, x = 0, y = 0 }
+eDP-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 0.8, x = 0, y = 1080 }
+HDMI-A-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 1.0, x = 0, y = 0 }
 
 [settings.appearance]
 gaps_in = 5

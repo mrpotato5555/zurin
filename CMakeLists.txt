@@ -15,7 +15,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Options
-option(ENABLE_XWAYLAND "Enable XWayland support" OFF)
+option(ENABLE_XWAYLAND "Enable XWayland support" ON)
 option(DEBUG_MODE "Enable debug logging" OFF)
 
 # Find required packages
@@ -25,7 +25,29 @@ pkg_check_modules(WLROOTS REQUIRED wlroots-0.19)
 pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
 pkg_check_modules(LIBINPUT REQUIRED libinput)
 pkg_check_modules(PIPEWIRE REQUIRED libpipewire-0.3)
-pkg_check_modules(SYSTEMD REQUIRED libsystemd)
+pkg_check_modules(ELOGIND libelogind)
+if(ELOGIND_FOUND)
+    set(SDBUS_LIBRARIES ${ELOGIND_LIBRARIES})
+    set(SDBUS_INCLUDE_DIRS ${ELOGIND_INCLUDE_DIRS})
+    add_compile_definitions(HAVE_ELOGIND)
+else()
+    pkg_check_modules(BASU libbasu)
+    if(BASU_FOUND)
+        set(SDBUS_LIBRARIES ${BASU_LIBRARIES})
+        set(SDBUS_INCLUDE_DIRS ${BASU_INCLUDE_DIRS})
+        add_compile_definitions(HAVE_BASU)
+    else()
+        pkg_check_modules(SYSTEMD libsystemd)
+        if(SYSTEMD_FOUND)
+            set(SDBUS_LIBRARIES ${SYSTEMD_LIBRARIES})
+            set(SDBUS_INCLUDE_DIRS ${SYSTEMD_INCLUDE_DIRS})
+            add_compile_definitions(HAVE_SYSTEMD)
+        else()
+            message(WARNING "No sd-bus implementation found (elogind, basu, systemd). Portal features may be disabled.")
+        endif()
+    endif()
+endif()
+
 
 # Find wayland-scanner
 pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
@@ -117,7 +139,7 @@ target_include_directories(zurin PRIVATE
     ${XKBCOMMON_INCLUDE_DIRS}
     ${LIBINPUT_INCLUDE_DIRS}
     ${PIPEWIRE_INCLUDE_DIRS}
-    ${SYSTEMD_INCLUDE_DIRS}
+    ${SDBUS_INCLUDE_DIRS}
 )
 
 # Compile definitions
@@ -155,7 +177,7 @@ target_link_libraries(zurin PRIVATE
     ${XKBCOMMON_LIBRARIES}
     ${LIBINPUT_LIBRARIES}
     ${PIPEWIRE_LIBRARIES}
-    ${SYSTEMD_LIBRARIES}
+    ${SDBUS_LIBRARIES}
     m
 )
 

@@ -540,6 +540,10 @@ void mapnotify(struct wl_listener *listener, void *data) {
   if (client_is_unmanaged(c)) {
 
     wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
+    m = c->mon ? c->mon
+               : (selmon ? selmon : wl_container_of(mons.next, m, link));
+    c->geom.x = m->m.x + (m->m.width - c->geom.width) / 2;
+    c->geom.y = m->m.y + (m->m.height - c->geom.height) / 2;
     wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
     client_set_size(c, c->geom.width, c->geom.height);
     if (client_wants_focus(c)) {
@@ -785,7 +789,6 @@ void setfullscreen(Client *c, int fullscreen) {
     c->prev = c->geom;
     resize(c, c->mon->m, 0);
   } else {
-
     resize(c, c->prev, 0);
   }
   arrange(c->mon);
@@ -1095,6 +1098,14 @@ void associatex11(struct wl_listener *listener, void *data) {
 void configurex11(struct wl_listener *listener, void *data) {
   Client *c = wl_container_of(listener, c, configure);
   struct wlr_xwayland_surface_configure_event *event = data;
+
+  /* Block configure requests for fullscreen clients (fixes Wine) */
+  if (c->isfullscreen) {
+    wlr_xwayland_surface_configure(c->surface.xwayland, c->geom.x, c->geom.y,
+                                   c->geom.width, c->geom.height);
+    return;
+  }
+
   if (!client_surface(c) || !client_surface(c)->mapped) {
     wlr_xwayland_surface_configure(c->surface.xwayland, event->x, event->y,
                                    event->width, event->height);

@@ -94,6 +94,23 @@ void createmon(struct wl_listener *listener, void *data) {
   wlr_output_state_init(&state);
 
   m->tagset[0] = m->tagset[1] = 1;
+
+  /* Auto-assign next available workspace to new monitors */
+  if (!wl_list_empty(&mons)) {
+    uint32_t used_tags = 0;
+    Monitor *existing;
+    wl_list_for_each(existing, &mons, link) {
+      used_tags |= existing->tagset[existing->seltags];
+    }
+    /* Find first unused tag */
+    for (i = 0; i < TAGCOUNT; i++) {
+      if (!(used_tags & (1u << i))) {
+        m->tagset[0] = m->tagset[1] = (1u << i);
+        break;
+      }
+    }
+  }
+
   for (r = cfg.monrules; r < (cfg.monrules + cfg.monrules_count); r++) {
     if (!r->name || strstr(wlr_output->name, r->name)) {
       m->m.x = r->x;

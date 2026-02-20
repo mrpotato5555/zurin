@@ -142,13 +142,18 @@ void run(char *startup_cmd) {
   setenv("XDG_SESSION_TYPE", "wayland", 1);
   setenv("XDG_SESSION_DESKTOP", "zurin", 1);
   setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+  setenv("QT_QPA_PLATFORM", "wayland", 1);
+  setenv("SDL_VIDEODRIVER", "wayland", 1);
+  setenv("OZONE_PLATFORM", "wayland", 1);
+  setenv("ELECTRON_OZONE_PLATFORM_HINT", "wayland", 1);
+  setenv("GDK_BACKEND", "wayland,x11", 1);
 
   // Initialize wallpaper after display is ready
   reload_wallpaper();
 
   if (fork() == 0) {
     execlp("dbus-update-activation-environment",
-           "dbus-update-activation-environment", "--systemd", "WAYLAND_DISPLAY",
+           "dbus-update-activation-environment", "WAYLAND_DISPLAY",
            "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP",
            NULL);
     _exit(0);
