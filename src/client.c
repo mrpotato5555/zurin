@@ -157,12 +157,6 @@ void client_get_clip(Client *c, struct wlr_box *clip) {
       .width = c->geom.width - 2 * c->bw,
       .height = c->geom.height - 2 * c->bw,
   };
-#ifdef XWAYLAND
-  if (client_is_x11(c))
-    return;
-#endif
-  clip->x = c->surface.xdg->geometry.x;
-  clip->y = c->surface.xdg->geometry.y;
 }
 
 /** Get client geometry (position and size) */
