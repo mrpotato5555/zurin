@@ -72,8 +72,14 @@ int ipc_init(struct wl_display *display) {
     return -1;
   }
 
-  char path[1024];
-  snprintf(path, sizeof(path), "%s/zurin.sock", runtime_dir);
+  struct sockaddr_un addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+
+  if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/zurin.sock", runtime_dir) >= (int)sizeof(addr.sun_path)) {
+    fprintf(stderr, "Zurin IPC: Socket path too long\n");
+    return -1;
+  }
 
   socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
   if (socket_fd < 0) {
@@ -81,12 +87,7 @@ int ipc_init(struct wl_display *display) {
     return -1;
   }
 
-  struct sockaddr_un addr;
-  memset(&addr, 0, sizeof(addr));
-  addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
-
-  unlink(path);
+  unlink(addr.sun_path);
 
   if (bind(socket_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
     perror("Zurin IPC: bind");
@@ -104,7 +105,7 @@ int ipc_init(struct wl_display *display) {
   event_source = wl_event_loop_add_fd(loop, socket_fd, WL_EVENT_READABLE,
                                       ipc_handle_connection, NULL);
 
-  printf("Zurin IPC: Listening on %s\n", path);
+  printf("Zurin IPC: Listening on %s\n", addr.sun_path);
   return 0;
 }
 

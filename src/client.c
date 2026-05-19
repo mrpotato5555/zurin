@@ -151,6 +151,8 @@ const char *client_get_appid(Client *c) {
 
 /** Get the clip region for a client (visible area) */
 void client_get_clip(Client *c, struct wlr_box *clip) {
+  /* wlr_scene_xdg_surface_create already compensates for the XDG geometry
+   * offset internally, so the clip origin is always (0, 0) in node space. */
   *clip = (struct wlr_box){
       .x = 0,
       .y = 0,

@@ -75,7 +75,7 @@ void arrange(Monitor *m) {
   wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
                              (c = focustop(m)) && c->isfullscreen);
 
-  strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));
+  snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
 
   wl_list_for_each(c, &clients, link) {
     if (c->mon != m || c->scene->node.parent == layers[LyrFS])
@@ -728,33 +728,68 @@ void resize(Client *c, struct wlr_box geo, int interact) {
   if (!c->mon || !client_surface(c)->mapped)
     return;
 
-  if (c->geom.x == geo.x && c->geom.y == geo.y && c->geom.width == geo.width &&
-      c->geom.height == geo.height)
-    return;
+  int geom_changed = (c->geom.x != geo.x || c->geom.y != geo.y ||
+                      c->geom.width != geo.width || c->geom.height != geo.height);
 
   if (c->isfullscreen)
     bbox = &c->mon->m;
   else
     bbox = interact ? &sgeom : &c->mon->w;
 
-  client_set_bounds(c, geo.width, geo.height);
-  c->geom = geo;
-  applybounds(c, bbox);
+  if (geom_changed) {
+    client_set_bounds(c, geo.width, geo.height);
+    c->geom = geo;
+    applybounds(c, bbox);
+    c->resize = client_set_size(c, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
+  }
 
-  wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
-  wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
-  wlr_scene_rect_set_size(c->border[0], c->geom.width, c->bw);
-  wlr_scene_rect_set_size(c->border[1], c->geom.width, c->bw);
-  wlr_scene_rect_set_size(c->border[2], c->bw, c->geom.height - 2 * c->bw);
-  wlr_scene_rect_set_size(c->border[3], c->bw, c->geom.height - 2 * c->bw);
-  wlr_scene_node_set_position(&c->border[1]->node, 0, c->geom.height - c->bw);
+  int nx = c->geom.x;
+  int ny = c->geom.y;
+  int nwidth = c->geom.width;
+  int nheight = c->geom.height;
+
+#ifdef XWAYLAND
+  if (!client_is_x11(c))
+#endif
+  {
+    if (c->surface.xdg->geometry.width > 0 && c->surface.xdg->geometry.width < c->geom.width - 2 * (int)c->bw) {
+      nwidth = c->surface.xdg->geometry.width + 2 * (int)c->bw;
+      nx += (c->geom.width - nwidth) / 2;
+    }
+    if (c->surface.xdg->geometry.height > 0 && c->surface.xdg->geometry.height < c->geom.height - 2 * (int)c->bw) {
+      nheight = c->surface.xdg->geometry.height + 2 * (int)c->bw;
+      ny += (c->geom.height - nheight) / 2;
+    }
+  }
+
+  wlr_scene_node_set_position(&c->scene->node, nx, ny);
+  wlr_scene_rect_set_size(c->border[0], nwidth, c->bw);
+  wlr_scene_rect_set_size(c->border[1], nwidth, c->bw);
+  wlr_scene_rect_set_size(c->border[2], c->bw, nheight - 2 * c->bw);
+  wlr_scene_rect_set_size(c->border[3], c->bw, nheight - 2 * c->bw);
+  wlr_scene_node_set_position(&c->border[1]->node, 0, nheight - c->bw);
   wlr_scene_node_set_position(&c->border[2]->node, 0, c->bw);
-  wlr_scene_node_set_position(&c->border[3]->node, c->geom.width - c->bw,
-                              c->bw);
+  wlr_scene_node_set_position(&c->border[3]->node, nwidth - c->bw, c->bw);
 
-  c->resize =
-      client_set_size(c, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
-  client_get_clip(c, &clip);
+  wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+#ifdef XWAYLAND
+  if (client_is_x11(c)) {
+    clip = (struct wlr_box){
+        .x = 0,
+        .y = 0,
+        .width = nwidth - 2 * c->bw,
+        .height = nheight - 2 * c->bw,
+    };
+  } else
+#endif
+  {
+    clip = (struct wlr_box){
+        .x = c->surface.xdg->geometry.x,
+        .y = c->surface.xdg->geometry.y,
+        .width = nwidth - 2 * c->bw,
+        .height = nheight - 2 * c->bw,
+    };
+  }
   wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, &clip);
 }
 
@@ -803,8 +838,8 @@ void setlayout(const Arg *arg) {
     selmon->sellt ^= 1;
   if (arg && arg->v)
     selmon->lt[selmon->sellt] = (Layout *)arg->v;
-  strncpy(selmon->ltsymbol, selmon->lt[selmon->sellt]->symbol,
-          LENGTH(selmon->ltsymbol));
+  snprintf(selmon->ltsymbol, sizeof(selmon->ltsymbol), "%s",
+           selmon->lt[selmon->sellt]->symbol);
   arrange(selmon);
   printstatus();
 }

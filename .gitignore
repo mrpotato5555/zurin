@@ -42,3 +42,7 @@ compile_flags.txt
 
 # Docs
 docs/
+
+# Python caches
+__pycache__/
+*.pyc

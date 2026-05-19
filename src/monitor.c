@@ -120,7 +120,7 @@ void createmon(struct wl_listener *listener, void *data) {
       m->lt[0] = r->lt;
       m->lt[1] =
           &cfg.layouts[cfg.layouts_count > 1 && r->lt != &cfg.layouts[1]];
-      strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));
+      snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
       wlr_output_state_set_scale(&state, r->scale);
       wlr_output_state_set_transform(&state, r->rr);
       break;
