@@ -15,6 +15,59 @@
 static int socket_fd = -1;
 static struct wl_event_source *event_source = NULL;
 
+static char *apps_cache = NULL;
+static size_t apps_cache_len = 0;
+
+void ipc_invalidate_apps_cache(void) {
+  free(apps_cache);
+  apps_cache = NULL;
+  apps_cache_len = 0;
+}
+
+static const char *ipc_get_apps_cache(void) {
+  if (apps_cache)
+    return apps_cache;
+
+  size_t cap = 256;
+  apps_cache = malloc(cap);
+  if (!apps_cache) return NULL;
+  int off = snprintf(apps_cache, cap, "[");
+  int first = 1;
+
+  for (size_t i = 0; i < cfg.apps_count; i++) {
+    if (!first) {
+      size_t needed = (size_t)off + 2;
+      if (needed > cap) {
+        cap = cap * 2 + 128;
+        char *tmp = realloc(apps_cache, cap);
+        if (!tmp) { free(apps_cache); apps_cache = NULL; return NULL; }
+        apps_cache = tmp;
+      }
+      apps_cache[off++] = ',';
+    }
+    first = 0;
+    size_t needed = (size_t)off + 3 + strlen(cfg.apps[i].name) + 2;
+    if (needed > cap) {
+      cap = needed + 64;
+      char *tmp = realloc(apps_cache, cap);
+      if (!tmp) { free(apps_cache); apps_cache = NULL; return NULL; }
+      apps_cache = tmp;
+    }
+    off += snprintf(apps_cache + off, cap - (size_t)off, "\"%s\"", cfg.apps[i].name);
+  }
+
+  size_t needed = (size_t)off + 3;
+  if (needed > cap) {
+    cap = needed;
+    char *tmp = realloc(apps_cache, cap);
+    if (!tmp) { free(apps_cache); apps_cache = NULL; return NULL; }
+    apps_cache = tmp;
+  }
+  snprintf(apps_cache + off, cap - (size_t)off, "]\n");
+  apps_cache_len = strlen(apps_cache);
+  return apps_cache;
+}
+
 static int ipc_handle_connection(int fd, uint32_t mask, void *data);
 
 /* ========================================================================== */
@@ -313,15 +366,11 @@ static void cmd_clients(int fd) {
 }
 
 static void cmd_apps(int fd) {
-  ipc_send(fd, "[");
-  for (size_t i = 0; i < cfg.apps_count; i++) {
-    if (i > 0)
-      ipc_send(fd, ",");
-    char buf[512];
-    snprintf(buf, sizeof(buf), "\"%s\"", cfg.apps[i].name);
-    ipc_send(fd, buf);
-  }
-  ipc_send(fd, "]\n");
+  const char *cache = ipc_get_apps_cache();
+  if (cache)
+    ipc_send(fd, cache);
+  else
+    ipc_send(fd, "[]\n");
 }
 
 static void cmd_open(int fd, char *args) {

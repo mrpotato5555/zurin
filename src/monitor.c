@@ -78,6 +78,7 @@ void createmon(struct wl_listener *listener, void *data) {
 
   struct wlr_output *wlr_output = data;
   const MonitorRule *r;
+  const MonitorConfig *mc = NULL;
   size_t i;
   struct wlr_output_state state;
   Monitor *m;
@@ -95,6 +96,14 @@ void createmon(struct wl_listener *listener, void *data) {
 
   m->tagset[0] = m->tagset[1] = 1;
 
+  /* Look for matching config in cfg.monitors first */
+  for (i = 0; i < cfg.monitor_count; i++) {
+    if (strcmp(wlr_output->name, cfg.monitors[i].name) == 0) {
+      mc = &cfg.monitors[i];
+      break;
+    }
+  }
+
   /* Auto-assign next available workspace to new monitors */
   if (!wl_list_empty(&mons)) {
     uint32_t used_tags = 0;
@@ -111,23 +120,32 @@ void createmon(struct wl_listener *listener, void *data) {
     }
   }
 
-  for (r = cfg.monrules; r < (cfg.monrules + cfg.monrules_count); r++) {
-    if (!r->name || strstr(wlr_output->name, r->name)) {
-      m->m.x = r->x;
-      m->m.y = r->y;
-      m->m.x = r->x;
-      m->m.y = r->y;
-      m->lt[0] = r->lt;
-      m->lt[1] =
-          &cfg.layouts[cfg.layouts_count > 1 && r->lt != &cfg.layouts[1]];
-      snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
-      wlr_output_state_set_scale(&state, r->scale);
-      wlr_output_state_set_transform(&state, r->rr);
-      break;
+  if (mc && mc->enabled) {
+    m->m.x = mc->x;
+    m->m.y = mc->y;
+    m->lt[0] = &cfg.layouts[0];
+    m->lt[1] = &cfg.layouts[cfg.layouts_count > 1];
+    snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
+    wlr_output_state_set_scale(&state, mc->scale);
+    wlr_output_state_set_custom_mode(&state, mc->width, mc->height, mc->refresh_rate * 1000);
+  } else {
+    for (r = cfg.monrules; r < (cfg.monrules + cfg.monrules_count); r++) {
+      if (!r->name || strstr(wlr_output->name, r->name)) {
+        m->m.x = r->x;
+        m->m.y = r->y;
+        m->lt[0] = r->lt;
+        m->lt[1] =
+            &cfg.layouts[cfg.layouts_count > 1 && r->lt != &cfg.layouts[1]];
+        snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
+        wlr_output_state_set_scale(&state, r->scale);
+        wlr_output_state_set_transform(&state, r->rr);
+        break;
+      }
     }
   }
 
-  wlr_output_state_set_mode(&state, wlr_output_preferred_mode(wlr_output));
+  if (!mc || !mc->enabled)
+    wlr_output_state_set_mode(&state, wlr_output_preferred_mode(wlr_output));
 
   LISTEN(&wlr_output->events.frame, &m->frame, rendermon);
   LISTEN(&wlr_output->events.destroy, &m->destroy, cleanupmon);

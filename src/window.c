@@ -66,19 +66,13 @@ void arrange(Monitor *m) {
     return;
 
   wl_list_for_each(c, &clients, link) {
-    if (c->mon == m) {
-      wlr_scene_node_set_enabled(&c->scene->node, VISIBLEON(c, m));
-      client_set_suspended(c, !VISIBLEON(c, m));
-    }
-  }
+    if (c->mon != m)
+      continue;
 
-  wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
-                             (c = focustop(m)) && c->isfullscreen);
+    wlr_scene_node_set_enabled(&c->scene->node, VISIBLEON(c, m));
+    client_set_suspended(c, !VISIBLEON(c, m));
 
-  snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
-
-  wl_list_for_each(c, &clients, link) {
-    if (c->mon != m || c->scene->node.parent == layers[LyrFS])
+    if (c->scene->node.parent == layers[LyrFS])
       continue;
 
     wlr_scene_node_reparent(
@@ -88,6 +82,11 @@ void arrange(Monitor *m) {
                                                       : c->scene->node.parent);
   }
 
+  wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
+                             (c = focustop(m)) && c->isfullscreen);
+
+  snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
+
   if (m->lt[m->sellt]->arrange)
     m->lt[m->sellt]->arrange(m);
   motionnotify(0, NULL, 0, 0, 0, 0);
@@ -96,17 +95,9 @@ void arrange(Monitor *m) {
 
 /** Switch to a different virtual terminal */
 void chvt(const Arg *arg) {
-  printf("DEBUG: chvt called with VT=%u, session=%p\n", arg->ui,
-         (void *)session);
-  fflush(stdout);
-  if (!session) {
-    printf("DEBUG: chvt FAILED - session is NULL!\n");
-    fflush(stdout);
+  if (!session)
     return;
-  }
-  bool result = wlr_session_change_vt(session, arg->ui);
-  printf("DEBUG: wlr_session_change_vt returned %d\n", result);
-  fflush(stdout);
+  wlr_session_change_vt(session, arg->ui);
 }
 
 /** Recursively set opacity on a scene node tree */
@@ -1049,6 +1040,28 @@ void view(const Arg *arg) {
   focusclient(focustop(selmon), 1);
   arrange(selmon);
   printstatus();
+}
+
+void view_next(const Arg *arg) {
+  if (!selmon) return;
+  uint32_t cur = selmon->tagset[selmon->seltags];
+  unsigned int cur_idx = 0;
+  for (unsigned int i = 0; i < TAGCOUNT; i++) {
+    if (cur & (1u << i)) { cur_idx = i; break; }
+  }
+  unsigned int next_idx = (cur_idx + 1) % TAGCOUNT;
+  view(&(Arg){.ui = 1u << next_idx});
+}
+
+void view_prev(const Arg *arg) {
+  if (!selmon) return;
+  uint32_t cur = selmon->tagset[selmon->seltags];
+  unsigned int cur_idx = 0;
+  for (unsigned int i = 0; i < TAGCOUNT; i++) {
+    if (cur & (1u << i)) { cur_idx = i; break; }
+  }
+  unsigned int prev_idx = (cur_idx + TAGCOUNT - 1) % TAGCOUNT;
+  view(&(Arg){.ui = 1u << prev_idx});
 }
 
 /** Find node (client/layer surface) at screen coordinates */

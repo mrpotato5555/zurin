@@ -72,6 +72,7 @@ struct wlr_pointer_constraints_v1
 struct wlr_relative_pointer_manager_v1
     *relative_pointer_mgr;                           /**< Relative ptr */
 struct wlr_pointer_constraint_v1 *active_constraint; /**< Active constraint */
+struct wlr_pointer_gestures_v1 *pointer_gestures; /**< Gesture forwarding */
 
 /* ========================================================================== */
 /*                            CURSOR STATE                                    */

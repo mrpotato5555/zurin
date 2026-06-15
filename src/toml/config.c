@@ -1,5 +1,6 @@
 #include "toml.h"
 #include "zurin.h"
+#include "ipc.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,11 +8,15 @@
 #include <unistd.h>
 
 Config cfg = {0};
+static int config_has_loaded = 0;
+static int config_initialized = 0;
 
 extern void spawn(const Arg *arg);
 extern void focusstack(const Arg *arg);
 extern void zoom(const Arg *arg);
 extern void view(const Arg *arg);
+extern void view_next(const Arg *arg);
+extern void view_prev(const Arg *arg);
 extern void killclient(const Arg *arg);
 extern void togglefloating(const Arg *arg);
 extern void togglefullscreen(const Arg *arg);
@@ -24,6 +29,7 @@ extern void quit(const Arg *arg);
 extern void moveresize(const Arg *arg);
 extern void chvt(const Arg *arg);
 extern void setlayout(const Arg *arg);
+extern void dwindle(Monitor *m);
 
 void dwindle(Monitor *m);
 
@@ -35,6 +41,8 @@ static void parse_appearance(toml_table_t *conf);
 static void parse_keyboard(toml_table_t *conf);
 static void parse_keybinds(toml_table_t *conf);
 static void parse_mousebinds(toml_table_t *conf);
+static void parse_gestures(toml_table_t *conf);
+static void parse_rules(toml_table_t *conf);
 static void setup_defaults(void);
 
 static void parse_color(const char *str, float out[4]) {
@@ -85,9 +93,10 @@ static char *expand_path(const char *path) {
   if (path[0] == '~') {
     const char *home = getenv("HOME");
     if (home) {
-      size_t len = strlen(home) + strlen(path);
+      size_t len = strlen(home) + strlen(path + 1) + 1;
       char *expanded = malloc(len);
-      snprintf(expanded, len, "%s%s", home, path + 1);
+      if (expanded)
+        snprintf(expanded, len, "%s%s", home, path + 1);
       return expanded;
     }
   }
@@ -239,6 +248,18 @@ static void setup_defaults(void) {
   cfg.buttons = buttons;
   cfg.buttons_count = sizeof(buttons) / sizeof(buttons[0]);
 
+  static Gesture gestures[] = {
+      {GESTURE_SWIPE_LEFT, 3, focusstack, {.i = -1}},
+      {GESTURE_SWIPE_RIGHT, 3, focusstack, {.i = +1}},
+      {GESTURE_SWIPE_UP, 3, view, {.ui = ~0}},
+      {GESTURE_SWIPE_DOWN, 3, togglefloating, {0}},
+      {GESTURE_SWIPE_LEFT, 4, view_prev, {0}},
+      {GESTURE_SWIPE_RIGHT, 4, view_next, {0}},
+  };
+
+  cfg.gestures = gestures;
+  cfg.gestures_count = sizeof(gestures) / sizeof(gestures[0]);
+
   cfg.repeat_rate = 25;
   cfg.repeat_delay = 600;
   cfg.tap_to_click = 1;
@@ -255,6 +276,8 @@ static void setup_defaults(void) {
   cfg.xkb_rules.variant = "";
   cfg.xkb_rules.options = "";
 
+  cfg.scroll_method = LIBINPUT_CONFIG_SCROLL_2FG;
+  cfg.click_method = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
   cfg.log_level = WLR_INFO;
 }
 
@@ -292,7 +315,10 @@ static FILE *try_open_config(char *resolved_path, size_t path_size) {
 
 int config_load(const char *path) {
 
-  setup_defaults();
+  if (!config_initialized) {
+    setup_defaults();
+    config_initialized = 1;
+  }
 
   char resolved_path[512];
   FILE *fp = NULL;
@@ -333,8 +359,12 @@ int config_load(const char *path) {
   parse_keyboard(conf);
   parse_keybinds(conf);
   parse_mousebinds(conf);
+  parse_gestures(conf);
+  parse_rules(conf);
 
   toml_free(conf);
+
+  config_has_loaded = 1;
 
   printf("Zurin: Configuration loaded from %s\n", resolved_path);
   return 0;
@@ -643,6 +673,7 @@ static void parse_keybinds(toml_table_t *conf) {
   int old_count = cfg.keys_count;
   int new_count = old_count + count;
 
+  Key *old_keys_data = cfg.keys;
   Key *new_keys = calloc(new_count, sizeof(Key));
 
   int added = 0;
@@ -677,10 +708,6 @@ static void parse_keybinds(toml_table_t *conf) {
     char *argstr = strtok(NULL, "");
 
     k->func = get_action_func(cmd);
-
-    printf("DEBUG: Parsed TOML key: %s (Mod: %x, Key: %x) -> Action: %s (Func: "
-           "%p)\n",
-           keystr, k->mod, k->keysym, cmd, k->func);
 
     if (k->func) {
       if (strcmp(cmd, "spawn") == 0 && argstr) {
@@ -731,15 +758,272 @@ static void parse_keybinds(toml_table_t *conf) {
     added++;
   }
 
-  if (cfg.keys && old_count > 0) {
-    memcpy(&new_keys[added], cfg.keys, old_count * sizeof(Key));
+  if (old_keys_data && old_count > 0) {
+    memcpy(&new_keys[added], old_keys_data, old_count * sizeof(Key));
   }
+  if (config_has_loaded && old_keys_data)
+    free(old_keys_data);
 
   cfg.keys = new_keys;
   cfg.keys_count = added + old_count;
 }
 
-static void parse_mousebinds(toml_table_t *conf) { (void)conf; }
+static uint32_t parse_mouse_button(const char *str) {
+  if (!str) return 0;
+  if (strcmp(str, "Left") == 0) return BTN_LEFT;
+  if (strcmp(str, "Right") == 0) return BTN_RIGHT;
+  if (strcmp(str, "Middle") == 0) return BTN_MIDDLE;
+  if (strcmp(str, "Side") == 0) return BTN_SIDE;
+  if (strcmp(str, "Extra") == 0) return BTN_EXTRA;
+  return 0;
+}
+
+static void (*get_mouse_action_func(const char *name))(const Arg *arg) {
+  if (strcmp(name, "move") == 0) return moveresize;
+  if (strcmp(name, "resize") == 0) return moveresize;
+  if (strcmp(name, "toggle_floating") == 0) return togglefloating;
+  if (strcmp(name, "togglefloating") == 0) return togglefloating;
+  if (strcmp(name, "kill") == 0) return killclient;
+  return NULL;
+}
+
+static void parse_mousebinds(toml_table_t *conf) {
+  toml_table_t *mouse = toml_table_in(conf, "keybinds");
+  if (!mouse) return;
+  mouse = toml_table_in(mouse, "mouse");
+  if (!mouse) return;
+
+  int count = toml_table_nkval(mouse);
+  if (count <= 0) return;
+
+  int old_count = cfg.buttons_count;
+  int new_count = old_count + count;
+
+  Button *old_buttons_data = cfg.buttons;
+  Button *new_buttons = calloc(new_count, sizeof(Button));
+
+  int added = 0;
+  for (int i = 0;; i++) {
+    const char *keystr = toml_key_in(mouse, i);
+    if (!keystr) break;
+
+    toml_datum_t val = toml_string_in(mouse, keystr);
+    if (!val.ok) continue;
+
+    Button *b = &new_buttons[added];
+
+    char *kdup = strdup(keystr);
+    char *token = strtok(kdup, "+");
+    uint32_t mod = 0;
+    while (token) {
+      char *next = strtok(NULL, "+");
+      if (next) {
+        mod |= parse_modifiers(token);
+      } else {
+        b->button = parse_mouse_button(token);
+      }
+      token = next;
+    }
+    b->mod = mod;
+    free(kdup);
+
+    char *action = strdup(val.u.s);
+    b->func = get_mouse_action_func(action);
+    if (b->func) {
+      if (strcmp(action, "move") == 0)
+        b->arg.ui = CurMove;
+      else if (strcmp(action, "resize") == 0)
+        b->arg.ui = CurResize;
+    }
+    free(action);
+    free(val.u.s);
+
+    if (b->button && b->func)
+      added++;
+  }
+
+  if (old_buttons_data && old_count > 0) {
+    memcpy(&new_buttons[added], old_buttons_data, old_count * sizeof(Button));
+  }
+  if (config_has_loaded && old_buttons_data)
+    free(old_buttons_data);
+
+  cfg.buttons = new_buttons;
+  cfg.buttons_count = added + old_count;
+}
+
+static int parse_gesture_type(const char *str) {
+  if (!str) return -1;
+  if (strcmp(str, "swipe") == 0) return 0;
+  if (strcmp(str, "pinch") == 0) return 1;
+  if (strcmp(str, "hold") == 0) return 2;
+  return -1;
+}
+
+static int parse_gesture_direction(const char *str, int type) {
+  if (!str) return -1;
+  if (type == 0) {
+    if (strcmp(str, "up") == 0) return GESTURE_SWIPE_UP;
+    if (strcmp(str, "down") == 0) return GESTURE_SWIPE_DOWN;
+    if (strcmp(str, "left") == 0) return GESTURE_SWIPE_LEFT;
+    if (strcmp(str, "right") == 0) return GESTURE_SWIPE_RIGHT;
+  } else if (type == 1) {
+    if (strcmp(str, "in") == 0) return GESTURE_PINCH_IN;
+    if (strcmp(str, "out") == 0) return GESTURE_PINCH_OUT;
+  }
+  return -1;
+}
+
+static void parse_gestures(toml_table_t *conf) {
+  toml_table_t *gestures = toml_table_in(conf, "gestures");
+  if (!gestures) return;
+
+  int count = toml_table_nkval(gestures);
+  if (count <= 0) return;
+
+  int old_count = cfg.gestures_count;
+  int new_count = old_count + count;
+
+  Gesture *old_gestures_data = cfg.gestures;
+  Gesture *new_gestures = calloc(new_count, sizeof(Gesture));
+
+  int added = 0;
+  for (int i = 0;; i++) {
+    const char *keystr = toml_key_in(gestures, i);
+    if (!keystr) break;
+
+    toml_datum_t val = toml_string_in(gestures, keystr);
+    if (!val.ok) continue;
+
+    Gesture *g = &new_gestures[added];
+
+    char *kdup = strdup(keystr);
+    char *token = strtok(kdup, ":");
+    int type_idx = 0;
+    int gesture = -1;
+
+    int parse_ok = 1;
+    while (token && parse_ok) {
+      switch (type_idx) {
+      case 0:
+        gesture = parse_gesture_type(token);
+        if (gesture < 0) { parse_ok = 0; break; }
+        break;
+      case 1:
+        g->fingers = atoi(token);
+        break;
+      case 2:
+        gesture = parse_gesture_direction(token, gesture >= 0 && gesture < 2 ? gesture : 0);
+        break;
+      }
+      token = strtok(NULL, ":");
+      type_idx++;
+    }
+    free(kdup);
+
+    if (gesture < 0 || !parse_ok) { free(val.u.s); continue; }
+    g->gesture = gesture;
+
+    char *vdup = strdup(val.u.s);
+    char *cmd = strtok(vdup, " ");
+    char *argstr = strtok(NULL, "");
+    g->func = get_action_func(cmd);
+
+    if (g->func) {
+      if (strcmp(cmd, "spawn") == 0 && argstr) {
+        char *cmd_to_parse = strdup(argstr);
+        if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+          free(cmd_to_parse);
+          cmd_to_parse = strdup(cfg.terminal);
+        } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
+          free(cmd_to_parse);
+          cmd_to_parse = strdup(cfg.menu);
+        }
+        int argc = 0;
+        char *tmp = strdup(cmd_to_parse);
+        char *t = strtok(tmp, " ");
+        while (t) { argc++; t = strtok(NULL, " "); }
+        free(tmp);
+        char **argv = calloc(argc + 2, sizeof(char *));
+        int ac = 0;
+        char *p = strtok(cmd_to_parse, " ");
+        while (p) { argv[ac++] = strdup(p); p = strtok(NULL, " "); }
+        g->arg.v = (const void *)argv;
+        free(cmd_to_parse);
+      } else if ((strcmp(cmd, "workspace") == 0 || strcmp(cmd, "view") == 0) && argstr) {
+        int ws = atoi(argstr);
+        if (ws >= 1 && ws <= 10) g->arg.ui = 1 << (ws - 1);
+        else if (strcmp(argstr, "all") == 0) g->arg.ui = ~0;
+      } else if (argstr) {
+        g->arg.ui = atoi(argstr);
+      }
+    }
+
+    free(vdup);
+    free(val.u.s);
+    added++;
+  }
+
+  if (old_gestures_data && old_count > 0) {
+    memcpy(&new_gestures[added], old_gestures_data, old_count * sizeof(Gesture));
+  }
+  if (config_has_loaded && old_gestures_data)
+    free(old_gestures_data);
+
+  cfg.gestures = new_gestures;
+  cfg.gestures_count = added + old_count;
+}
+
+static void parse_rules(toml_table_t *conf) {
+  toml_table_t *rules = toml_table_in(conf, "rules");
+  if (!rules) return;
+
+  int count = toml_table_ntab(rules);
+  if (count <= 0) return;
+
+  int old_count = cfg.rules_count;
+  int new_count = old_count + count;
+
+  Rule *new_rules = calloc(new_count, sizeof(Rule));
+
+  int added = 0;
+  for (int i = 0;; i++) {
+    const char *key = toml_key_in(rules, i);
+    if (!key) break;
+
+    toml_table_t *rule = toml_table_in(rules, key);
+    if (!rule) continue;
+
+    Rule *r = &new_rules[added];
+
+    toml_datum_t id_val = toml_string_in(rule, "id");
+    if (id_val.ok) { r->id = id_val.u.s; }
+    else { r->id = strdup(key); }
+
+    toml_datum_t title = toml_string_in(rule, "title");
+    if (title.ok) r->title = title.u.s;
+
+    toml_datum_t floating = toml_bool_in(rule, "floating");
+    if (floating.ok) r->isfloating = floating.u.b;
+
+    toml_datum_t tags_val = toml_int_in(rule, "tags");
+    if (tags_val.ok) r->tags = 1u << ((int)tags_val.u.i - 1);
+
+    toml_datum_t mon_idx = toml_int_in(rule, "monitor");
+    if (mon_idx.ok) r->monitor = (int)mon_idx.u.i;
+
+    added++;
+  }
+
+  if (old_count > 0) {
+    memcpy(&new_rules[added], cfg.rules, old_count * sizeof(Rule));
+  }
+  if (config_has_loaded && cfg.rules)
+    free((void *)cfg.rules);
+
+  cfg.rules = new_rules;
+  cfg.rules_count = added + old_count;
+}
 
 void config_apply_env(void) {
   for (size_t i = 0; i < cfg.env_count; i++) {
@@ -759,8 +1043,65 @@ void config_run_autostart(void) {
 
 void config_reload(void) {
   if (cfg.config_path) {
-    printf("Zurin: Reloading configuration...\n");
     config_load(cfg.config_path);
+  }
+}
+
+void config_reapply_keyboard(void) {
+  struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  if (!context) return;
+  struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, &cfg.xkb_rules,
+                                                        XKB_KEYMAP_COMPILE_NO_FLAGS);
+  if (keymap) {
+    wlr_keyboard_set_keymap(&kb_group->wlr_group->keyboard, keymap);
+    wlr_keyboard_set_repeat_info(&kb_group->wlr_group->keyboard,
+                                 cfg.repeat_rate, cfg.repeat_delay);
+    xkb_keymap_unref(keymap);
+  }
+  xkb_context_unref(context);
+}
+
+void config_reapply_touchpad(struct libinput_device *device) {
+  if (!device) return;
+
+  if (libinput_device_config_tap_get_finger_count(device)) {
+    libinput_device_config_tap_set_enabled(device, cfg.tap_to_click);
+    libinput_device_config_tap_set_drag_enabled(device, cfg.tap_and_drag);
+    libinput_device_config_tap_set_drag_lock_enabled(device, cfg.drag_lock);
+    libinput_device_config_tap_set_button_map(device, cfg.button_map);
+  }
+  if (libinput_device_config_scroll_has_natural_scroll(device))
+    libinput_device_config_scroll_set_natural_scroll_enabled(device, cfg.natural_scrolling);
+  if (libinput_device_config_dwt_is_available(device))
+    libinput_device_config_dwt_set_enabled(device, cfg.disable_while_typing);
+  if (libinput_device_config_left_handed_is_available(device))
+    libinput_device_config_left_handed_set(device, cfg.left_handed);
+  if (libinput_device_config_middle_emulation_is_available(device))
+    libinput_device_config_middle_emulation_set_enabled(device, cfg.middle_button_emulation);
+  if (libinput_device_config_scroll_get_methods(device) != LIBINPUT_CONFIG_SCROLL_NO_SCROLL)
+    libinput_device_config_scroll_set_method(device, cfg.scroll_method);
+  if (libinput_device_config_click_get_methods(device) != LIBINPUT_CONFIG_CLICK_METHOD_NONE)
+    libinput_device_config_click_set_method(device, cfg.click_method);
+  if (libinput_device_config_send_events_get_modes(device))
+    libinput_device_config_send_events_set_mode(device, cfg.send_events_mode);
+  if (libinput_device_config_accel_is_available(device)) {
+    libinput_device_config_accel_set_profile(device, cfg.accel_profile);
+    libinput_device_config_accel_set_speed(device, cfg.accel_speed);
+  }
+}
+
+void config_reapply_all(void) {
+  config_reapply_keyboard();
+
+  cfg.borderpx = cfg.appearance.border_width;
+  memcpy(cfg.focuscolor, cfg.appearance.active_border_color, sizeof(cfg.focuscolor));
+  memcpy(cfg.bordercolor, cfg.appearance.inactive_border_color, sizeof(cfg.bordercolor));
+
+  ipc_invalidate_apps_cache();
+
+  Monitor *m;
+  wl_list_for_each(m, &mons, link) {
+    arrange(m);
   }
 }
 
@@ -784,10 +1125,24 @@ void config_cleanup(void) {
   }
   free(cfg.autostart);
 
+  for (size_t i = 0; i < cfg.apps_count; i++) {
+    free(cfg.apps[i].name);
+    free(cfg.apps[i].command);
+  }
+  free(cfg.apps);
+
   for (size_t i = 0; i < cfg.monitor_count; i++) {
     free(cfg.monitors[i].name);
   }
   free(cfg.monitors);
+
+  free(cfg.appearance.wallpaper_path);
+  free(cfg.keys);
+  free(cfg.buttons);
+  free(cfg.gestures);
+  if (config_has_loaded) {
+    free((void *)cfg.rules);
+  }
 
   memset(&cfg, 0, sizeof(cfg));
 }

@@ -10,6 +10,7 @@
 
 #include "ipc.h"
 #include "zurin.h"
+#include <sys/inotify.h>
 
 void reload_wallpaper(void);
 
@@ -20,6 +21,23 @@ void handlesig(int signo);
 void cleanuplisteners(void);
 
 void quit(const Arg *arg) { wl_display_terminate(dpy); }
+
+static int config_watch_fd = -1;
+static struct wl_event_source *config_watch_source = NULL;
+
+static int handle_config_modify(int fd, uint32_t mask, void *data) {
+  if (!(mask & WL_EVENT_READABLE))
+    return 0;
+
+  char buf[4096];
+  (void)read(fd, buf, sizeof(buf));
+
+  config_reload();
+  config_reapply_all();
+  printstatus();
+
+  return 0;
+}
 static pid_t child_pid = -1;
 
 static struct wl_listener cursor_axis = {.notify = axisnotify};
@@ -66,6 +84,15 @@ static struct wl_listener xwayland_ready = {.notify = xwaylandready};
 #endif
 
 void cleanup(void) {
+  if (config_watch_source) {
+    wl_event_source_remove(config_watch_source);
+    config_watch_source = NULL;
+  }
+  if (config_watch_fd >= 0) {
+    close(config_watch_fd);
+    config_watch_fd = -1;
+  }
+
   ipc_cleanup();
   cleanuplisteners();
 #ifdef XWAYLAND
@@ -183,6 +210,18 @@ void run(char *startup_cmd) {
 
   if (fd_set_nonblock(STDOUT_FILENO) < 0)
     close(STDOUT_FILENO);
+
+  config_run_autostart();
+
+  if (cfg.config_path) {
+    config_watch_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    if (config_watch_fd >= 0) {
+      inotify_add_watch(config_watch_fd, cfg.config_path, IN_MODIFY);
+      config_watch_source = wl_event_loop_add_fd(event_loop, config_watch_fd,
+                                                  WL_EVENT_READABLE,
+                                                  handle_config_modify, NULL);
+    }
+  }
 
   printstatus();
 
@@ -327,6 +366,8 @@ void setup(void) {
   virtual_pointer_mgr = wlr_virtual_pointer_manager_v1_create(dpy);
   wl_signal_add(&virtual_pointer_mgr->events.new_virtual_pointer,
                 &new_virtual_pointer);
+
+  pointer_gestures = wlr_pointer_gestures_v1_create(dpy);
 
   seat = wlr_seat_create(dpy, "seat0");
   wl_signal_add(&seat->events.request_set_cursor, &request_cursor);

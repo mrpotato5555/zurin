@@ -80,6 +80,11 @@ void buttonpress(struct wl_listener *listener, void *data) {
                                  event->state);
 }
 
+/** Configure a touch device */
+void createtouch(struct wlr_touch *touch) {
+  wlr_cursor_attach_input_device(cursor, &touch->base);
+}
+
 /** Add a keyboard to the keyboard group */
 void createkeyboard(struct wlr_keyboard *keyboard) {
 
@@ -164,6 +169,13 @@ void createpointer(struct wlr_pointer *pointer) {
     }
   }
 
+  LISTEN_STATIC(&pointer->events.swipe_begin, gestureswipebegin);
+  LISTEN_STATIC(&pointer->events.swipe_update, gestureswipeupdate);
+  LISTEN_STATIC(&pointer->events.swipe_end, gestureswipeend);
+  LISTEN_STATIC(&pointer->events.pinch_begin, gesturepinchbegin);
+  LISTEN_STATIC(&pointer->events.pinch_update, gesturepinchupdate);
+  LISTEN_STATIC(&pointer->events.pinch_end, gesturepinchend);
+
   wlr_cursor_attach_input_device(cursor, &pointer->base);
 }
 
@@ -186,6 +198,107 @@ void cursorconstrain(struct wlr_pointer_constraint_v1 *constraint) {
 
   active_constraint = constraint;
   wlr_pointer_constraint_v1_send_activated(constraint);
+}
+
+/* Gesture tracking state */
+static struct {
+  int active;
+  int type;
+  uint32_t fingers;
+  double acc_dx, acc_dy;
+  double acc_scale;
+} gstate = {0};
+
+static void gesture_execute(int gesture, uint32_t fingers) {
+  const Gesture *g;
+  for (g = cfg.gestures; g < (cfg.gestures + cfg.gestures_count); g++) {
+    if (g->gesture == gesture && g->fingers == fingers && g->func) {
+      g->func(&g->arg);
+      return;
+    }
+  }
+}
+
+void gestureswipebegin(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_swipe_begin_event *event = data;
+  gstate.active = 1;
+  gstate.type = 0;
+  gstate.fingers = event->fingers;
+  gstate.acc_dx = 0;
+  gstate.acc_dy = 0;
+  wlr_pointer_gestures_v1_send_swipe_begin(pointer_gestures, seat,
+      event->time_msec, event->fingers);
+}
+
+void gestureswipeupdate(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_swipe_update_event *event = data;
+  if (!gstate.active || gstate.type != 0)
+    return;
+  gstate.acc_dx += event->dx;
+  gstate.acc_dy += event->dy;
+  wlr_pointer_gestures_v1_send_swipe_update(pointer_gestures, seat,
+      event->time_msec, event->dx, event->dy);
+}
+
+void gestureswipeend(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_swipe_end_event *event = data;
+  if (!gstate.active || gstate.type != 0)
+    goto cleanup;
+
+  wlr_pointer_gestures_v1_send_swipe_end(pointer_gestures, seat,
+      event->time_msec, event->cancelled);
+
+  if (!event->cancelled &&
+      (fabs(gstate.acc_dx) > 10 || fabs(gstate.acc_dy) > 10)) {
+    if (fabs(gstate.acc_dx) > fabs(gstate.acc_dy)) {
+      gesture_execute(gstate.acc_dx > 0 ? GESTURE_SWIPE_RIGHT : GESTURE_SWIPE_LEFT,
+                      gstate.fingers);
+    } else {
+      gesture_execute(gstate.acc_dy > 0 ? GESTURE_SWIPE_DOWN : GESTURE_SWIPE_UP,
+                      gstate.fingers);
+    }
+  }
+
+cleanup:
+  gstate.active = 0;
+}
+
+void gesturepinchbegin(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_pinch_begin_event *event = data;
+  gstate.active = 1;
+  gstate.type = 1;
+  gstate.fingers = event->fingers;
+  gstate.acc_scale = 1.0;
+  wlr_pointer_gestures_v1_send_pinch_begin(pointer_gestures, seat,
+      event->time_msec, event->fingers);
+}
+
+void gesturepinchupdate(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_pinch_update_event *event = data;
+  if (!gstate.active || gstate.type != 1)
+    return;
+  gstate.acc_scale = event->scale;
+  wlr_pointer_gestures_v1_send_pinch_update(pointer_gestures, seat,
+      event->time_msec, event->dx, event->dy, event->scale, event->rotation);
+}
+
+void gesturepinchend(struct wl_listener *listener, void *data) {
+  struct wlr_pointer_pinch_end_event *event = data;
+  if (!gstate.active || gstate.type != 1)
+    goto cleanup;
+
+  wlr_pointer_gestures_v1_send_pinch_end(pointer_gestures, seat,
+      event->time_msec, event->cancelled);
+
+  if (!event->cancelled) {
+    if (gstate.acc_scale > 1.05)
+      gesture_execute(GESTURE_PINCH_OUT, gstate.fingers);
+    else if (gstate.acc_scale < 0.95)
+      gesture_execute(GESTURE_PINCH_IN, gstate.fingers);
+  }
+
+cleanup:
+  gstate.active = 0;
 }
 
 /** Notify end of cursor motion frame */
@@ -246,8 +359,10 @@ void inputdevice(struct wl_listener *listener, void *data) {
   case WLR_INPUT_DEVICE_POINTER:
     createpointer(wlr_pointer_from_input_device(device));
     break;
+  case WLR_INPUT_DEVICE_TOUCH:
+    createtouch(wlr_touch_from_input_device(device));
+    break;
   default:
-
     break;
   }
 
@@ -266,20 +381,11 @@ static int keybinding(uint32_t mods, xkb_keysym_t sym) {
     if (CLEANMASK(mods) == CLEANMASK(k->mod) && k->func) {
       if (sym == k->keysym ||
           xkb_keysym_to_lower(sym) == xkb_keysym_to_lower(k->keysym)) {
-        printf("DEBUG: Key Match! Mod: %x, Sym: %x, Func: %p\n", mods, sym,
-               k->func);
         k->func(&k->arg);
         return 1;
       }
     }
   }
-
-  if ((mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) ==
-      (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) {
-    printf("DEBUG: Ctrl+Alt detected! Sym: %x (F1=%x, F2=%x, F3=%x)\n", sym,
-           XKB_KEY_F1, XKB_KEY_F2, XKB_KEY_F3);
-  }
-  printf("DEBUG: Key Miss. Mod: %x, Sym: %x\n", mods, sym);
   return 0;
 }
 
@@ -303,12 +409,8 @@ void keypress(struct wl_listener *listener, void *data) {
 
   if (!locked && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 
-    for (i = 0; i < nsyms; i++) {
-      printf("DEBUG: KEYPRESS mods=%x sym=%x (XF86VT1=%x XF86VT2=%x)\n", mods,
-             syms[i], XKB_KEY_XF86Switch_VT_1, XKB_KEY_XF86Switch_VT_2);
-      fflush(stdout);
+    for (i = 0; i < nsyms; i++)
       handled = keybinding(mods, syms[i]) || handled;
-    }
   }
 
   if (handled && group->wlr_group->keyboard.repeat_info.delay > 0) {

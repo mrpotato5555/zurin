@@ -58,6 +58,8 @@
 #include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
+#include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
@@ -362,6 +364,21 @@ typedef struct {
   Arg arg;
 } Button;
 
+#define GESTURE_SWIPE_UP    0
+#define GESTURE_SWIPE_DOWN  1
+#define GESTURE_SWIPE_LEFT  2
+#define GESTURE_SWIPE_RIGHT 3
+#define GESTURE_PINCH_IN    4
+#define GESTURE_PINCH_OUT   5
+#define GESTURE_HOLD        6
+
+typedef struct {
+  int gesture;
+  uint32_t fingers;
+  void (*func)(const Arg *);
+  Arg arg;
+} Gesture;
+
 typedef struct {
   const char *name;
   float scale;
@@ -453,6 +470,8 @@ typedef struct {
   size_t keys_count;
   Button *buttons;
   size_t buttons_count;
+  Gesture *gestures;
+  size_t gestures_count;
   MonitorRule *monrules;
   size_t monrules_count;
   int sloppyfocus;
@@ -505,6 +524,10 @@ extern void *exclusive_focus;     /**< Client with exclusive keyboard focus */
 int config_load(const char *path);
 /** Reload configuration at runtime */
 void config_reload(void);
+/** Reapply keyboard settings after reload */
+void config_reapply_keyboard(void);
+/** Reapply all runtime settings after config reload */
+void config_reapply_all(void);
 /** Free configuration resources */
 void config_cleanup(void);
 /** Apply environment variables from config */
@@ -571,6 +594,10 @@ void setmfact(const Arg *arg);
 void zoom(const Arg *arg);
 /** Switch to a workspace/tag */
 void view(const Arg *arg);
+/** Cycle to next workspace */
+void view_next(const Arg *arg);
+/** Cycle to previous workspace */
+void view_prev(const Arg *arg);
 /** Close the focused window */
 void killclient(const Arg *arg);
 /** Toggle floating state of focused window */
@@ -660,6 +687,7 @@ void createlocksurface(struct wl_listener *listener, void *data);
 void createmon(struct wl_listener *listener, void *data);
 void createnotify(struct wl_listener *listener, void *data);
 void createpointer(struct wlr_pointer *pointer);
+void createtouch(struct wlr_touch *touch);
 void createpointerconstraint(struct wl_listener *listener, void *data);
 void createpopup(struct wl_listener *listener, void *data);
 void cursorconstrain(struct wlr_pointer_constraint_v1 *constraint);
@@ -760,6 +788,7 @@ extern struct wlr_layer_shell_v1 *layer_shell;
 extern struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
 extern struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
 extern struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
+extern struct wlr_pointer_gestures_v1 *pointer_gestures;
 extern struct wlr_output_power_manager_v1 *power_mgr;
 extern struct wlr_session_lock_manager_v1 *session_lock_mgr;
 extern struct wlr_session_lock_v1 *cur_lock;
@@ -790,5 +819,11 @@ void setcursor(struct wl_listener *listener, void *data);
 void setcursorshape(struct wl_listener *listener, void *data);
 void virtualkeyboard(struct wl_listener *listener, void *data);
 void virtualpointer(struct wl_listener *listener, void *data);
+void gestureswipebegin(struct wl_listener *listener, void *data);
+void gestureswipeupdate(struct wl_listener *listener, void *data);
+void gestureswipeend(struct wl_listener *listener, void *data);
+void gesturepinchbegin(struct wl_listener *listener, void *data);
+void gesturepinchupdate(struct wl_listener *listener, void *data);
+void gesturepinchend(struct wl_listener *listener, void *data);
 
 #endif
