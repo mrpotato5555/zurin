@@ -125,6 +125,28 @@ KeyboardGroup *createkeyboardgroup(void) {
   return group;
 }
 
+struct GestureDevice {
+  struct wl_listener swipe_begin;
+  struct wl_listener swipe_update;
+  struct wl_listener swipe_end;
+  struct wl_listener pinch_begin;
+  struct wl_listener pinch_update;
+  struct wl_listener pinch_end;
+  struct wl_listener destroy;
+};
+
+static void gesture_device_destroy(struct wl_listener *listener, void *data) {
+  struct GestureDevice *gd = wl_container_of(listener, gd, destroy);
+  wl_list_remove(&gd->swipe_begin.link);
+  wl_list_remove(&gd->swipe_update.link);
+  wl_list_remove(&gd->swipe_end.link);
+  wl_list_remove(&gd->pinch_begin.link);
+  wl_list_remove(&gd->pinch_update.link);
+  wl_list_remove(&gd->pinch_end.link);
+  wl_list_remove(&gd->destroy.link);
+  free(gd);
+}
+
 /** Configure a pointer device with libinput settings */
 void createpointer(struct wlr_pointer *pointer) {
   struct libinput_device *device;
@@ -169,12 +191,21 @@ void createpointer(struct wlr_pointer *pointer) {
     }
   }
 
-  LISTEN_STATIC(&pointer->events.swipe_begin, gestureswipebegin);
-  LISTEN_STATIC(&pointer->events.swipe_update, gestureswipeupdate);
-  LISTEN_STATIC(&pointer->events.swipe_end, gestureswipeend);
-  LISTEN_STATIC(&pointer->events.pinch_begin, gesturepinchbegin);
-  LISTEN_STATIC(&pointer->events.pinch_update, gesturepinchupdate);
-  LISTEN_STATIC(&pointer->events.pinch_end, gesturepinchend);
+  struct GestureDevice *gd = ecalloc(1, sizeof(*gd));
+  gd->swipe_begin.notify = gestureswipebegin;
+  gd->swipe_update.notify = gestureswipeupdate;
+  gd->swipe_end.notify = gestureswipeend;
+  gd->pinch_begin.notify = gesturepinchbegin;
+  gd->pinch_update.notify = gesturepinchupdate;
+  gd->pinch_end.notify = gesturepinchend;
+  gd->destroy.notify = gesture_device_destroy;
+  wl_signal_add(&pointer->events.swipe_begin, &gd->swipe_begin);
+  wl_signal_add(&pointer->events.swipe_update, &gd->swipe_update);
+  wl_signal_add(&pointer->events.swipe_end, &gd->swipe_end);
+  wl_signal_add(&pointer->events.pinch_begin, &gd->pinch_begin);
+  wl_signal_add(&pointer->events.pinch_update, &gd->pinch_update);
+  wl_signal_add(&pointer->events.pinch_end, &gd->pinch_end);
+  wl_signal_add(&pointer->base.events.destroy, &gd->destroy);
 
   wlr_cursor_attach_input_device(cursor, &pointer->base);
 }
@@ -226,8 +257,9 @@ void gestureswipebegin(struct wl_listener *listener, void *data) {
   gstate.fingers = event->fingers;
   gstate.acc_dx = 0;
   gstate.acc_dy = 0;
-  wlr_pointer_gestures_v1_send_swipe_begin(pointer_gestures, seat,
-      event->time_msec, event->fingers);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_swipe_begin(pointer_gestures, seat,
+        event->time_msec, event->fingers);
 }
 
 void gestureswipeupdate(struct wl_listener *listener, void *data) {
@@ -236,8 +268,9 @@ void gestureswipeupdate(struct wl_listener *listener, void *data) {
     return;
   gstate.acc_dx += event->dx;
   gstate.acc_dy += event->dy;
-  wlr_pointer_gestures_v1_send_swipe_update(pointer_gestures, seat,
-      event->time_msec, event->dx, event->dy);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_swipe_update(pointer_gestures, seat,
+        event->time_msec, event->dx, event->dy);
 }
 
 void gestureswipeend(struct wl_listener *listener, void *data) {
@@ -245,8 +278,9 @@ void gestureswipeend(struct wl_listener *listener, void *data) {
   if (!gstate.active || gstate.type != 0)
     goto cleanup;
 
-  wlr_pointer_gestures_v1_send_swipe_end(pointer_gestures, seat,
-      event->time_msec, event->cancelled);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_swipe_end(pointer_gestures, seat,
+        event->time_msec, event->cancelled);
 
   if (!event->cancelled &&
       (fabs(gstate.acc_dx) > 10 || fabs(gstate.acc_dy) > 10)) {
@@ -269,8 +303,9 @@ void gesturepinchbegin(struct wl_listener *listener, void *data) {
   gstate.type = 1;
   gstate.fingers = event->fingers;
   gstate.acc_scale = 1.0;
-  wlr_pointer_gestures_v1_send_pinch_begin(pointer_gestures, seat,
-      event->time_msec, event->fingers);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_pinch_begin(pointer_gestures, seat,
+        event->time_msec, event->fingers);
 }
 
 void gesturepinchupdate(struct wl_listener *listener, void *data) {
@@ -278,8 +313,9 @@ void gesturepinchupdate(struct wl_listener *listener, void *data) {
   if (!gstate.active || gstate.type != 1)
     return;
   gstate.acc_scale = event->scale;
-  wlr_pointer_gestures_v1_send_pinch_update(pointer_gestures, seat,
-      event->time_msec, event->dx, event->dy, event->scale, event->rotation);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_pinch_update(pointer_gestures, seat,
+        event->time_msec, event->dx, event->dy, event->scale, event->rotation);
 }
 
 void gesturepinchend(struct wl_listener *listener, void *data) {
@@ -287,8 +323,9 @@ void gesturepinchend(struct wl_listener *listener, void *data) {
   if (!gstate.active || gstate.type != 1)
     goto cleanup;
 
-  wlr_pointer_gestures_v1_send_pinch_end(pointer_gestures, seat,
-      event->time_msec, event->cancelled);
+  if (pointer_gestures && seat)
+    wlr_pointer_gestures_v1_send_pinch_end(pointer_gestures, seat,
+        event->time_msec, event->cancelled);
 
   if (!event->cancelled) {
     if (gstate.acc_scale > 1.05)
