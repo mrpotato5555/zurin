@@ -70,6 +70,7 @@ static struct wl_listener request_set_cursor_shape = {.notify = setcursorshape};
 static struct wl_listener request_start_drag = {.notify = requeststartdrag};
 static struct wl_listener start_drag = {.notify = startdrag};
 static struct wl_listener new_session_lock = {.notify = locksession};
+static struct wl_listener session_active = {.notify = sessionactive};
 
 #ifdef XWAYLAND
 void activatex11(struct wl_listener *listener, void *data);
@@ -144,6 +145,7 @@ void cleanuplisteners(void) {
   wl_list_remove(&request_start_drag.link);
   wl_list_remove(&start_drag.link);
   wl_list_remove(&new_session_lock.link);
+  wl_list_remove(&session_active.link);
 #ifdef XWAYLAND
   wl_list_remove(&new_xwayland_surface.link);
   wl_list_remove(&xwayland_ready.link);
@@ -248,6 +250,8 @@ void setup(void) {
 
   if (!(backend = wlr_backend_autocreate(event_loop, &session)))
     die("couldn't create backend");
+  if (session)
+    wl_signal_add(&session->events.active, &session_active);
 
   scene = wlr_scene_create();
   root_bg = wlr_scene_rect_create(&scene->tree, 0, 0, cfg.rootcolor);

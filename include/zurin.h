@@ -68,6 +68,7 @@
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_server_decoration.h>
+#include <wlr/backend/session.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -183,6 +184,7 @@ typedef union {
 /** Forward declarations */
 typedef struct Monitor Monitor;
 typedef struct Layout Layout;
+struct Node;
 
 /**
  * @brief Represents a toplevel window/client
@@ -306,6 +308,7 @@ struct Monitor {
   int gamma_lut_changed;    /**< Gamma LUT needs update */
   char ltsymbol[16];        /**< Current layout symbol string */
   int asleep;
+  struct Node *dwindle_roots[TAGCOUNT]; /**< Per-workspace dwindle tree roots */
 };
 
 typedef struct {
@@ -723,6 +726,7 @@ void pointerfocus(Client *c, struct wlr_surface *surface, double sx, double sy,
 void powermgrsetmode(struct wl_listener *listener, void *data);
 void rendermon(struct wl_listener *listener, void *data);
 void requestdecorationmode(struct wl_listener *listener, void *data);
+void sessionactive(struct wl_listener *listener, void *data);
 void requeststartdrag(struct wl_listener *listener, void *data);
 void requestmonstate(struct wl_listener *listener, void *data);
 void run(char *startup_cmd);

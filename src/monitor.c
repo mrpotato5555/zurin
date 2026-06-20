@@ -16,6 +16,55 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
 
+/** Handle session active/inactive (resume from suspend) */
+void sessionactive(struct wl_listener *listener, void *data) {
+  (void)data;
+  if (!session || !session->active)
+    return;
+
+  Monitor *m;
+  Client *c;
+
+  wl_list_for_each(m, &mons, link) {
+    if (!m->wlr_output->enabled)
+      continue;
+
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+
+    const MonitorConfig *mc = NULL;
+    for (size_t i = 0; i < cfg.monitor_count; i++) {
+      if (strcmp(m->wlr_output->name, cfg.monitors[i].name) == 0) {
+        mc = &cfg.monitors[i];
+        break;
+      }
+    }
+
+    wlr_output_state_set_enabled(&state, 1);
+    if (mc) {
+      wlr_output_state_set_custom_mode(&state, mc->width, mc->height,
+                                       mc->refresh_rate * 1000);
+      wlr_output_state_set_scale(&state, mc->scale);
+    } else {
+      struct wlr_output_mode *pref = wlr_output_preferred_mode(m->wlr_output);
+      if (pref)
+        wlr_output_state_set_mode(&state, pref);
+      wlr_output_state_set_scale(&state, m->wlr_output->scale);
+    }
+
+    wlr_output_commit_state(m->wlr_output, &state);
+    wlr_output_state_finish(&state);
+  }
+
+  wl_list_for_each(c, &clients, link) {
+    if (c->mon && VISIBLEON(c, c->mon))
+      client_set_suspended(c, 0);
+  }
+
+  updatemons(NULL, NULL);
+  wlr_cursor_warp_closest(cursor, NULL, cursor->x, cursor->y);
+}
+
 /** Clean up and destroy a monitor */
 void cleanupmon(struct wl_listener *listener, void *data) {
   Monitor *m = wl_container_of(listener, m, destroy);
@@ -59,15 +108,24 @@ void closemon(Monitor *m) {
   }
 
   wl_list_for_each(c, &clients, link) {
-    if (c->isfloating && c->geom.x > m->m.width)
-      resize(c,
-             (struct wlr_box){.x = c->geom.x - m->w.width,
-                              .y = c->geom.y,
-                              .width = c->geom.width,
-                              .height = c->geom.height},
-             0);
-    if (c->mon == m)
+    if (c->mon == m) {
+      if (c->isfloating && selmon) {
+        int rel_x = c->geom.x - m->m.x;
+        int rel_y = c->geom.y - m->m.y;
+        float rel_w = m->m.width > 0 ? (float)c->geom.width / m->m.width : 0.5f;
+        float rel_h = m->m.height > 0 ? (float)c->geom.height / m->m.height : 0.5f;
+        int new_x = selmon->m.x + (int)(rel_x * (float)selmon->m.width / (float)m->m.width);
+        int new_y = selmon->m.y + (int)(rel_y * (float)selmon->m.height / (float)m->m.height);
+        int new_w = (int)(rel_w * selmon->m.width);
+        int new_h = (int)(rel_h * selmon->m.height);
+        resize(c,
+               (struct wlr_box){.x = new_x, .y = new_y,
+                                .width = MAX(100, new_w),
+                                .height = MAX(100, new_h)},
+               0);
+      }
       setmon(c, selmon, c->tags);
+    }
   }
   focusclient(focustop(selmon), 1);
   printstatus();
@@ -201,6 +259,10 @@ void gpureset(struct wl_listener *listener, void *data) {
 
   wl_list_for_each(m, &mons, link) {
     wlr_output_init_render(m->wlr_output, alloc, drw);
+
+    wlr_scene_output_destroy(m->scene_output);
+    m->scene_output = wlr_scene_output_create(scene, m->wlr_output);
+    wlr_scene_output_set_position(m->scene_output, m->m.x, m->m.y);
   }
 
   wlr_allocator_destroy(old_alloc);
@@ -275,15 +337,38 @@ void outputmgrtest(struct wl_listener *listener, void *data) {
 /** Handle output power mode change (DPMS) */
 void powermgrsetmode(struct wl_listener *listener, void *data) {
   struct wlr_output_power_v1_set_mode_event *event = data;
-  struct wlr_output_state state = {0};
+  struct wlr_output_state state;
   Monitor *m = event->output->data;
 
   if (!m)
     return;
 
+  wlr_output_state_init(&state);
   m->gamma_lut_changed = 1;
   wlr_output_state_set_enabled(&state, event->mode);
+
+  if (event->mode) {
+    const MonitorConfig *mc = NULL;
+    for (size_t i = 0; i < cfg.monitor_count; i++) {
+      if (strcmp(m->wlr_output->name, cfg.monitors[i].name) == 0) {
+        mc = &cfg.monitors[i];
+        break;
+      }
+    }
+    if (mc) {
+      wlr_output_state_set_custom_mode(&state, mc->width, mc->height,
+                                       mc->refresh_rate * 1000);
+      wlr_output_state_set_scale(&state, mc->scale);
+    } else {
+      struct wlr_output_mode *pref = wlr_output_preferred_mode(m->wlr_output);
+      if (pref)
+        wlr_output_state_set_mode(&state, pref);
+      wlr_output_state_set_scale(&state, m->wlr_output->scale);
+    }
+  }
+
   wlr_output_commit_state(m->wlr_output, &state);
+  wlr_output_state_finish(&state);
 
   m->asleep = !event->mode;
   updatemons(NULL, NULL);
@@ -294,7 +379,6 @@ void rendermon(struct wl_listener *listener, void *data) {
 
   Monitor *m = wl_container_of(listener, m, frame);
   Client *c;
-  struct wlr_output_state pending = {0};
   struct timespec now;
 
   wl_list_for_each(c, &clients, link) {
@@ -309,7 +393,6 @@ skip:
 
   clock_gettime(CLOCK_MONOTONIC, &now);
   wlr_scene_output_send_frame_done(m->scene_output, &now);
-  wlr_output_state_finish(&pending);
 }
 
 /** Handle output state change request */

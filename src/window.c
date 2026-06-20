@@ -75,11 +75,11 @@ void arrange(Monitor *m) {
     if (c->scene->node.parent == layers[LyrFS])
       continue;
 
-    wlr_scene_node_reparent(
-        &c->scene->node,
-        (!m->lt[m->sellt]->arrange && c->isfloating)  ? layers[LyrTile]
-        : (m->lt[m->sellt]->arrange && c->isfloating) ? layers[LyrFloat]
-                                                      : c->scene->node.parent);
+    if (!m->lt[m->sellt]->arrange) {
+      wlr_scene_node_reparent(&c->scene->node, layers[LyrTile]);
+    } else if (c->isfloating) {
+      wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
+    }
   }
 
   wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
@@ -151,7 +151,6 @@ void commitnotify(struct wl_listener *listener, void *data) {
     if (c->mon) {
       client_set_scale(client_surface(c), c->mon->wlr_output->scale);
     }
-    setmon(c, NULL, 0);
 
     wlr_xdg_toplevel_set_wm_capabilities(
         c->surface.xdg->toplevel, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
@@ -182,16 +181,26 @@ void commitpopup(struct wl_listener *listener, void *data) {
   type = toplevel_from_wlr_surface(popup->base->surface, &c, &l);
   if (!popup->parent || type < 0)
     return;
-  popup->base->surface->data =
+  struct wlr_scene_tree *popup_tree =
       wlr_scene_xdg_surface_create(popup->parent->data, popup->base);
+  popup->base->surface->data = popup_tree;
   if ((l && !l->mon) || (c && !c->mon)) {
     wlr_xdg_popup_destroy(popup);
     return;
   }
-  box = type == LayerShell ? l->mon->m : c->mon->w;
+  box = type == LayerShell ? l->mon->m : c->mon->m;
   box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x);
   box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y);
   wlr_xdg_popup_unconstrain_from_box(popup, &box);
+  {
+    int abs_x, abs_y;
+    if (type == XDGShell && c &&
+        wlr_scene_node_coords(&popup_tree->node, &abs_x, &abs_y)) {
+      wlr_scene_node_reparent(&popup_tree->node, layers[LyrOverlay]);
+      wlr_scene_node_set_position(&popup_tree->node, abs_x, abs_y);
+      wlr_scene_node_raise_to_top(&popup_tree->node);
+    }
+  }
   wl_list_remove(&listener->link);
   free(listener);
 }
@@ -561,6 +570,8 @@ void mapnotify(struct wl_listener *listener, void *data) {
   if ((p = client_get_parent(c))) {
     c->isfloating = 1;
     setmon(c, p->mon, p->tags);
+    c->geom.x = p->geom.x + (p->geom.width - c->geom.width) / 2;
+    c->geom.y = p->geom.y + (p->geom.height - c->geom.height) / 2;
   } else {
     applyrules(c);
 
@@ -570,6 +581,7 @@ void mapnotify(struct wl_listener *listener, void *data) {
       arrange(c->mon);
     }
   }
+  focusclient(c, 1);
   printstatus();
 
 unset_fullscreen:
@@ -1045,9 +1057,13 @@ void view(const Arg *arg) {
 void view_next(const Arg *arg) {
   if (!selmon) return;
   uint32_t cur = selmon->tagset[selmon->seltags];
-  unsigned int cur_idx = 0;
+  unsigned int cur_idx = TAGCOUNT;
   for (unsigned int i = 0; i < TAGCOUNT; i++) {
     if (cur & (1u << i)) { cur_idx = i; break; }
+  }
+  if (cur_idx >= TAGCOUNT) {
+    view(&(Arg){.ui = 1u << 0});
+    return;
   }
   unsigned int next_idx = (cur_idx + 1) % TAGCOUNT;
   view(&(Arg){.ui = 1u << next_idx});
@@ -1056,9 +1072,13 @@ void view_next(const Arg *arg) {
 void view_prev(const Arg *arg) {
   if (!selmon) return;
   uint32_t cur = selmon->tagset[selmon->seltags];
-  unsigned int cur_idx = 0;
+  unsigned int cur_idx = TAGCOUNT;
   for (unsigned int i = 0; i < TAGCOUNT; i++) {
     if (cur & (1u << i)) { cur_idx = i; break; }
+  }
+  if (cur_idx >= TAGCOUNT) {
+    view(&(Arg){.ui = 1u << (TAGCOUNT - 1)});
+    return;
   }
   unsigned int prev_idx = (cur_idx + TAGCOUNT - 1) % TAGCOUNT;
   view(&(Arg){.ui = 1u << prev_idx});

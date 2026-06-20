@@ -21,9 +21,6 @@ typedef struct Node {
   int workspace;
 } Node;
 
-/** Workspace root nodes (one per tag) */
-static Node *workspace_roots[10] = {0};
-
 /** Create a new empty node */
 static Node *node_create(void) {
   Node *n = calloc(1, sizeof(Node));
@@ -130,16 +127,18 @@ static int get_workspace(Client *c) {
 
 /** Initialize dwindle layout system */
 void dwindle_init(void) {
-  for (int i = 0; i < 10; i++) {
-    workspace_roots[i] = NULL;
-  }
+  /* Roots are zero-initialized in Monitor struct via ecalloc */;
 }
 
 /** Clean up all dwindle trees */
 void dwindle_cleanup(void) {
-  for (int i = 0; i < 10; i++) {
-    node_destroy(workspace_roots[i]);
-    workspace_roots[i] = NULL;
+  Monitor *m;
+  wl_list_for_each(m, &mons, link) {
+    Node **roots = (Node **)m->dwindle_roots;
+    for (int i = 0; i < 10; i++) {
+      node_destroy(roots[i]);
+      roots[i] = NULL;
+    }
   }
 }
 
@@ -153,14 +152,15 @@ void dwindle_add_window(Client *c) {
   Node *new_node = node_create();
   new_node->client = c;
   new_node->workspace = ws;
-  Node *root = workspace_roots[ws];
+  Node **roots = (Node **)c->mon->dwindle_roots;
+  Node *root = roots[ws];
   if (!root) {
     struct wlr_box area = c->mon->w;
     int gap = cfg.appearance.gaps_out;
     new_node->box =
         (struct wlr_box){area.x + gap, area.y + gap, area.width - gap * 2,
                          area.height - gap * 2};
-    workspace_roots[ws] = new_node;
+    roots[ws] = new_node;
     return;
   }
   double cx = cursor ? cursor->x : c->mon->w.x + c->mon->w.width / 2;
@@ -181,7 +181,7 @@ void dwindle_add_window(Client *c) {
     parent->split_horizontal = parent->box.width > parent->box.height ? 0 : 1;
     root->parent = parent;
     new_node->parent = parent;
-    workspace_roots[ws] = parent;
+    roots[ws] = parent;
     return;
   }
   Node *parent = node_create();
@@ -214,7 +214,7 @@ void dwindle_add_window(Client *c) {
       split_target->parent->children[1] = parent;
     parent->parent = split_target->parent;
   } else {
-    workspace_roots[ws] = parent;
+    roots[ws] = parent;
   }
   split_target->parent = parent;
   new_node->parent = parent;
@@ -222,18 +222,19 @@ void dwindle_add_window(Client *c) {
 
 /** Remove a window from the dwindle tree */
 void dwindle_remove_window(Client *c) {
-  if (!c)
+  if (!c || !c->mon)
     return;
   int ws = get_workspace(c);
   if (ws < 0 || ws >= 10)
     ws = 0;
-  Node *root = workspace_roots[ws];
+  Node **roots = (Node **)c->mon->dwindle_roots;
+  Node *root = roots[ws];
   Node *node = find_node(root, c);
   if (!node)
     return;
   Node *parent = node->parent;
   if (!parent) {
-    workspace_roots[ws] = NULL;
+    roots[ws] = NULL;
     free(node);
     return;
   }
@@ -246,7 +247,7 @@ void dwindle_remove_window(Client *c) {
       parent->parent->children[1] = sibling;
     sibling->parent = parent->parent;
   } else {
-    workspace_roots[ws] = sibling;
+    roots[ws] = sibling;
     sibling->parent = NULL;
   }
   sibling->box = parent->box;
@@ -266,7 +267,8 @@ void dwindle_recalculate(Monitor *m) {
       break;
     }
   }
-  Node *root = workspace_roots[ws];
+  Node **roots = (Node **)m->dwindle_roots;
+  Node *root = roots[ws];
   if (!root)
     return;
   struct wlr_box area = m->w;
@@ -278,12 +280,13 @@ void dwindle_recalculate(Monitor *m) {
 
 /** Get the dwindle node for a client (for external use) */
 DwindleNode *dwindle_get_node(Client *c) {
-  if (!c)
+  if (!c || !c->mon)
     return NULL;
   int ws = get_workspace(c);
   if (ws < 0 || ws >= 10)
     return NULL;
-  return (DwindleNode *)find_node(workspace_roots[ws], c);
+  Node **roots = (Node **)c->mon->dwindle_roots;
+  return (DwindleNode *)find_node(roots[ws], c);
 }
 
 /** Resize a window by adjusting parent split ratio (interactive resize) */
@@ -293,7 +296,8 @@ void dwindle_resize_window(Client *c, int dx, int dy) {
   int ws = c->tags ? __builtin_ctz(c->tags) : 0;
   if (ws >= 10)
     ws = 0;
-  Node *node = find_node(workspace_roots[ws], c);
+  Node **roots = (Node **)c->mon->dwindle_roots;
+  Node *node = find_node(roots[ws], c);
   if (!node || !node->parent)
     return;
   Node *parent = node->parent;
