@@ -72,7 +72,8 @@ void arrange(Monitor *m) {
     wlr_scene_node_set_enabled(&c->scene->node, VISIBLEON(c, m));
     client_set_suspended(c, !VISIBLEON(c, m));
 
-    if (c->scene->node.parent == layers[LyrFS])
+    if (c->scene->node.parent == layers[LyrFS] ||
+        c->scene->node.parent == layers[LyrOverlay])
       continue;
 
     if (!m->lt[m->sellt]->arrange) {
@@ -181,26 +182,34 @@ void commitpopup(struct wl_listener *listener, void *data) {
   type = toplevel_from_wlr_surface(popup->base->surface, &c, &l);
   if (!popup->parent || type < 0)
     return;
-  struct wlr_scene_tree *popup_tree =
-      wlr_scene_xdg_surface_create(popup->parent->data, popup->base);
-  popup->base->surface->data = popup_tree;
+
   if ((l && !l->mon) || (c && !c->mon)) {
     wlr_xdg_popup_destroy(popup);
     return;
   }
+
+  struct wlr_scene_tree *parent_tree;
+  if (type == LayerShell && l)
+    parent_tree = l->popups;
+  else if (type == XDGShell && c)
+    parent_tree = c->scene_surface;
+  else
+    return;
+
+  if (!parent_tree)
+    return;
+
+  struct wlr_scene_tree *popup_tree =
+      wlr_scene_xdg_surface_create(parent_tree, popup->base);
+  popup->base->surface->data = popup_tree;
+
   box = type == LayerShell ? l->mon->m : c->mon->m;
   box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x);
   box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y);
   wlr_xdg_popup_unconstrain_from_box(popup, &box);
-  {
-    int abs_x, abs_y;
-    if (type == XDGShell && c &&
-        wlr_scene_node_coords(&popup_tree->node, &abs_x, &abs_y)) {
-      wlr_scene_node_reparent(&popup_tree->node, layers[LyrOverlay]);
-      wlr_scene_node_set_position(&popup_tree->node, abs_x, abs_y);
-      wlr_scene_node_raise_to_top(&popup_tree->node);
-    }
-  }
+
+  wlr_scene_node_raise_to_top(&popup_tree->node);
+
   wl_list_remove(&listener->link);
   free(listener);
 }
@@ -572,6 +581,10 @@ void mapnotify(struct wl_listener *listener, void *data) {
     setmon(c, p->mon, p->tags);
     c->geom.x = p->geom.x + (p->geom.width - c->geom.width) / 2;
     c->geom.y = p->geom.y + (p->geom.height - c->geom.height) / 2;
+    resize(c, c->geom, 0);
+    wlr_scene_node_reparent(&c->scene->node, layers[LyrOverlay]);
+    wlr_scene_node_set_enabled(&c->scene->node, 1);
+    wlr_scene_node_raise_to_top(&c->scene->node);
   } else {
     applyrules(c);
 
