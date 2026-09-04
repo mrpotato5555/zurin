@@ -228,6 +228,7 @@ typedef struct {
 #endif
   unsigned int bw;  /**< Border width in pixels */
   uint32_t tags;    /**< Bitmask of assigned workspace tags */
+  void *dwindle_node; /**< Pointer to the client's dwindle tree node (owned by dwindle.c), NULL if not in a tree */
   int isfloating;   /**< Floating state flag */
   int isurgent;     /**< Urgency hint flag */
   int isfullscreen; /**< Fullscreen state flag */
@@ -323,27 +324,6 @@ typedef struct {
   struct wl_listener unlock;
   struct wl_listener destroy;
 } SessionLock;
-
-typedef struct DwindleNode {
-  struct DwindleNode *parent;
-  struct DwindleNode *children[2];
-  Client *client;
-  int workspace_id;
-  struct wlr_box box;
-  float split_ratio;
-  int split_top;
-  int is_node;
-  int valid;
-} DwindleNode;
-
-typedef struct {
-  int gaps_in;
-  int gaps_out;
-  float default_split_ratio;
-  float split_width_multiplier;
-  int smart_split;
-  int preserve_split;
-} LayoutConfig;
 
 typedef struct {
   const char *id;
@@ -510,7 +490,6 @@ typedef struct {
 /* ========================================================================== */
 
 extern Config cfg;                /**< Main configuration state */
-extern LayoutConfig layout_cfg;   /**< Dwindle layout configuration */
 extern struct wlr_seat *seat;     /**< wlroots seat (input management) */
 extern struct wl_list clients;    /**< Global list of all clients */
 extern struct wl_list mons;       /**< Global list of all monitors */
@@ -558,8 +537,8 @@ void dwindle_remove_window(Client *c);
 void dwindle_recalculate(Monitor *m);
 /** Resize a window within the dwindle tree */
 void dwindle_resize_window(Client *c, int dx, int dy);
-/** Get the dwindle node for a client */
-DwindleNode *dwindle_get_node(Client *c);
+/** Free all dwindle trees owned by a monitor */
+void dwindle_free_monitor(Monitor *m);
 /** Main dwindle arrangement function */
 void dwindle(Monitor *m);
 
@@ -589,10 +568,6 @@ int fd_set_nonblock(int fd);
 void spawn(const Arg *arg);
 /** Focus next/previous window in stack */
 void focusstack(const Arg *arg);
-/** Increment number of master windows */
-void incnmaster(const Arg *arg);
-/** Set master area factor */
-void setmfact(const Arg *arg);
 /** Zoom/swap focused window to master */
 void zoom(const Arg *arg);
 /** Switch to a workspace/tag */
@@ -713,7 +688,6 @@ void keypressmod(struct wl_listener *listener, void *data);
 void locksession(struct wl_listener *listener, void *data);
 void mapnotify(struct wl_listener *listener, void *data);
 void maximizenotify(struct wl_listener *listener, void *data);
-void monocle(Monitor *m);
 void motionabsolute(struct wl_listener *listener, void *data);
 void motionnotify(uint32_t time, struct wlr_input_device *device, double sx,
                   double sy, double sx_unaccel, double sy_unaccel);
@@ -736,7 +710,6 @@ void setpsel(struct wl_listener *listener, void *data);
 void setsel(struct wl_listener *listener, void *data);
 void setup(void);
 void startdrag(struct wl_listener *listener, void *data);
-void tile(Monitor *m);
 void unlocksession(struct wl_listener *listener, void *data);
 void unmaplayersurfacenotify(struct wl_listener *listener, void *data);
 void unmapnotify(struct wl_listener *listener, void *data);

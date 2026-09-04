@@ -39,18 +39,6 @@ static void node_destroy(Node *n) {
   free(n);
 }
 
-/** Find node containing a specific client */
-static Node *find_node(Node *root, Client *c) {
-  if (!root)
-    return NULL;
-  if (root->client == c)
-    return root;
-  Node *found = find_node(root->children[0], c);
-  if (found)
-    return found;
-  return find_node(root->children[1], c);
-}
-
 /** Recursively apply layout positions to client nodes */
 static void apply_layout(Node *n, int gaps_in, int gaps_out, int is_root) {
   if (!n)
@@ -146,6 +134,8 @@ void dwindle_cleanup(void) {
 void dwindle_add_window(Client *c) {
   if (!c || !c->mon)
     return;
+  if (c->dwindle_node)
+    return;
   int ws = get_workspace(c);
   if (ws < 0 || ws >= 10)
     ws = 0;
@@ -161,6 +151,7 @@ void dwindle_add_window(Client *c) {
         (struct wlr_box){area.x + gap, area.y + gap, area.width - gap * 2,
                          area.height - gap * 2};
     roots[ws] = new_node;
+    c->dwindle_node = new_node;
     return;
   }
   double cx = cursor ? cursor->x : c->mon->w.x + c->mon->w.width / 2;
@@ -182,6 +173,7 @@ void dwindle_add_window(Client *c) {
     root->parent = parent;
     new_node->parent = parent;
     roots[ws] = parent;
+    c->dwindle_node = new_node;
     return;
   }
   Node *parent = node_create();
@@ -218,24 +210,25 @@ void dwindle_add_window(Client *c) {
   }
   split_target->parent = parent;
   new_node->parent = parent;
+  c->dwindle_node = new_node;
 }
 
 /** Remove a window from the dwindle tree */
 void dwindle_remove_window(Client *c) {
-  if (!c || !c->mon)
+  if (!c)
     return;
-  int ws = get_workspace(c);
+  Node *node = c->dwindle_node;
+  if (!node)
+    return;
+  int ws = node->workspace;
   if (ws < 0 || ws >= 10)
     ws = 0;
   Node **roots = (Node **)c->mon->dwindle_roots;
-  Node *root = roots[ws];
-  Node *node = find_node(root, c);
-  if (!node)
-    return;
   Node *parent = node->parent;
   if (!parent) {
     roots[ws] = NULL;
     free(node);
+    c->dwindle_node = NULL;
     return;
   }
   Node *sibling =
@@ -253,6 +246,7 @@ void dwindle_remove_window(Client *c) {
   sibling->box = parent->box;
   free(node);
   free(parent);
+  c->dwindle_node = NULL;
 }
 
 /** Recalculate layout for all windows on a monitor */
@@ -278,26 +272,11 @@ void dwindle_recalculate(Monitor *m) {
   apply_layout(root, cfg.appearance.gaps_in, cfg.appearance.gaps_out, 1);
 }
 
-/** Get the dwindle node for a client (for external use) */
-DwindleNode *dwindle_get_node(Client *c) {
-  if (!c || !c->mon)
-    return NULL;
-  int ws = get_workspace(c);
-  if (ws < 0 || ws >= 10)
-    return NULL;
-  Node **roots = (Node **)c->mon->dwindle_roots;
-  return (DwindleNode *)find_node(roots[ws], c);
-}
-
 /** Resize a window by adjusting parent split ratio (interactive resize) */
 void dwindle_resize_window(Client *c, int dx, int dy) {
   if (!c || !c->mon)
     return;
-  int ws = c->tags ? __builtin_ctz(c->tags) : 0;
-  if (ws >= 10)
-    ws = 0;
-  Node **roots = (Node **)c->mon->dwindle_roots;
-  Node *node = find_node(roots[ws], c);
+  Node *node = c->dwindle_node;
   if (!node || !node->parent)
     return;
   Node *parent = node->parent;
@@ -334,12 +313,13 @@ void layout_toggle_floating(Client *c) { (void)c; }
 /** Dwindle layout entry point */
 void dwindle(Monitor *m) { dwindle_recalculate(m); }
 
-/** Default layout configuration */
-LayoutConfig layout_cfg = {
-    .gaps_in = 5,
-    .gaps_out = 10,
-    .default_split_ratio = 1.0f,
-    .split_width_multiplier = 1.0f,
-    .smart_split = 1,
-    .preserve_split = 0,
-};
+/** Free all dwindle trees owned by a monitor */
+void dwindle_free_monitor(Monitor *m) {
+  if (!m)
+    return;
+  Node **roots = (Node **)m->dwindle_roots;
+  for (int i = 0; i < 10; i++) {
+    node_destroy(roots[i]);
+    roots[i] = NULL;
+  }
+}

@@ -88,6 +88,7 @@ void cleanupmon(struct wl_listener *listener, void *data) {
 
   closemon(m);
   wlr_scene_node_destroy(&m->fullscreen_bg->node);
+  dwindle_free_monitor(m);
   free(m);
 }
 

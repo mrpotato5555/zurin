@@ -100,7 +100,11 @@ void cleanup(void) {
   wlr_xwayland_destroy(xwayland);
   xwayland = NULL;
 #endif
+  /* Destroy client surfaces first: their unmap/destroy handlers run here and
+   * remove nodes from the dwindle trees via c->dwindle_node. Freeing the
+   * trees before this point would leave those pointers dangling. */
   wl_display_destroy_clients(dpy);
+  dwindle_cleanup();
   if (child_pid > 0) {
     kill(-child_pid, SIGTERM);
     waitpid(child_pid, NULL, 0);

@@ -62,6 +62,8 @@ void applyrules(Client *c) {
 void arrange(Monitor *m) {
   Client *c;
 
+  if (!m)
+    return;
   if (!m->wlr_output->enabled)
     return;
 
@@ -285,6 +287,7 @@ void destroydecoration(struct wl_listener *listener, void *data) {
 
   wl_list_remove(&c->destroy_decoration.link);
   wl_list_remove(&c->set_decoration_mode.link);
+  c->decoration = NULL;
 }
 
 /** Handle drag icon destruction */
@@ -368,6 +371,8 @@ void destroynotify(struct wl_listener *listener, void *data) {
     wl_list_remove(&c->unmap.link);
     wl_list_remove(&c->maximize.link);
   }
+  if (c->dwindle_node)
+    dwindle_remove_window(c);
   free(c);
 }
 
@@ -588,13 +593,13 @@ void mapnotify(struct wl_listener *listener, void *data) {
   } else {
     applyrules(c);
 
-    if (!c->isfloating && c->mon) {
+    if (!c->isfloating && c->mon && !c->dwindle_node) {
       dwindle_add_window(c);
-
       arrange(c->mon);
     }
   }
-  focusclient(c, 1);
+  if (c->mon && (c->tags & c->mon->tagset[c->mon->seltags]))
+    focusclient(c, 1);
   printstatus();
 
 unset_fullscreen:
@@ -866,24 +871,17 @@ void setmon(Client *c, Monitor *m, uint32_t newtags) {
 
   if (oldmon == m)
     return;
+  dwindle_remove_window(c); /* remove da árvore do monitor antigo (no-op se não estiver em árvore) */
   c->mon = m;
   c->prev = c->geom;
 
   if (oldmon)
     arrange(oldmon);
   if (m) {
-
     resize(c, c->geom, 0);
-    if (newtags) {
-
-      dwindle_remove_window(c);
-      c->tags = newtags;
-      if (!c->isfloating)
-        dwindle_add_window(c);
-    } else {
-      c->tags = m->tagset[m->seltags];
-    }
-
+    c->tags = newtags ? newtags : m->tagset[m->seltags];
+    if (!c->isfloating)
+      dwindle_add_window(c);
     setfullscreen(c, c->isfullscreen);
     setfloating(c, c->isfloating);
   }
@@ -959,6 +957,7 @@ void togglefloating(const Arg *arg) {
     setfloating(sel, !sel->isfloating);
     if (was_floating) {
       dwindle_add_window(sel);
+      arrange(selmon);
     }
   }
 }
