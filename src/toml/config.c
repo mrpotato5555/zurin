@@ -250,7 +250,7 @@ static void setup_defaults(void) {
 
   parse_color("0x005577ff", cfg.focuscolor);
   parse_color("0xff0000ff", cfg.urgentcolor);
-  parse_color("0x222222ff", cfg.rootcolor);
+  parse_color("0x333333ff", cfg.rootcolor);
   parse_color("0x444444ff", cfg.bordercolor);
   cfg.appearance.active_opacity = 1.0f;
   cfg.appearance.inactive_opacity = 1.0f;

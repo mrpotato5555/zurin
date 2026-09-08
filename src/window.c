@@ -593,8 +593,11 @@ void mapnotify(struct wl_listener *listener, void *data) {
   } else {
     applyrules(c);
 
-    if (!c->isfloating && c->mon && !c->dwindle_node) {
-      dwindle_add_window(c);
+    /* Always arrange tiled clients on map; only add to the dwindle tree when
+     * not already inserted (e.g. by rules at initial commit). */
+    if (!c->isfloating && c->mon) {
+      if (!c->dwindle_node)
+        dwindle_add_window(c);
       arrange(c->mon);
     }
   }

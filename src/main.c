@@ -11,6 +11,8 @@
 #include "ipc.h"
 #include "zurin.h"
 #include <sys/inotify.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 void commitpopup(struct wl_listener *listener, void *data);
 void destroydragicon(struct wl_listener *listener, void *data);
@@ -189,6 +191,23 @@ void handlesig(int signo) {
 
 void run(char *startup_cmd) {
 
+  /* Remove a stale wayland-0 socket left by a crashed compositor.
+   * Only unlink when nothing is listening on it (connect() refuses). */
+  const char *rt_dir = getenv("XDG_RUNTIME_DIR");
+  if (rt_dir) {
+    char sockpath[108];
+    snprintf(sockpath, sizeof(sockpath), "%s/wayland-0", rt_dir);
+    int sfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (sfd >= 0) {
+      struct sockaddr_un sa = {.sun_family = AF_UNIX};
+      strncpy(sa.sun_path, sockpath, sizeof(sa.sun_path) - 1);
+      if (connect(sfd, (struct sockaddr *)&sa, sizeof(sa)) < 0 &&
+          (errno == ECONNREFUSED || errno == ENOENT))
+        unlink(sockpath);
+      close(sfd);
+    }
+  }
+
   const char *socket = wl_display_add_socket_auto(dpy);
   if (!socket)
     die("startup: display_add_socket_auto");
@@ -241,6 +260,7 @@ void run(char *startup_cmd) {
   if (fd_set_nonblock(STDOUT_FILENO) < 0)
     close(STDOUT_FILENO);
 
+  config_apply_env();
   config_run_autostart();
 
   if (cfg.config_path) {
