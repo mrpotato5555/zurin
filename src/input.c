@@ -39,6 +39,12 @@ void buttonpress(struct wl_listener *listener, void *data) {
     if (locked)
       break;
 
+    if (portal_pick_active()) {
+      xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
+      portal_pick_click(c);
+      return;
+    }
+
     xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
     if (c && (!client_is_unmanaged(c) || client_wants_focus(c)))
       focusclient(c, 1);
@@ -443,6 +449,15 @@ void keypress(struct wl_listener *listener, void *data) {
   uint32_t mods = wlr_keyboard_get_modifiers(&group->wlr_group->keyboard);
 
   wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+
+  if (portal_pick_active() && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    for (i = 0; i < nsyms; i++) {
+      if (syms[i] == XKB_KEY_Escape) {
+        portal_pick_cancel();
+        return;
+      }
+    }
+  }
 
   if (!locked && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 

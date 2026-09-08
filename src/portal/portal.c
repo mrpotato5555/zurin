@@ -21,6 +21,7 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
 
   portal.wl_display = display;
   portal.backend = backend;
+  portal.loop = loop;
   wl_list_init(&portal.sessions);
 
   pw_init(NULL, NULL);
