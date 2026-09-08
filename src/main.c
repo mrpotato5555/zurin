@@ -12,8 +12,6 @@
 #include "zurin.h"
 #include <sys/inotify.h>
 
-void reload_wallpaper(void);
-
 void commitpopup(struct wl_listener *listener, void *data);
 void destroydragicon(struct wl_listener *listener, void *data);
 void handlesig(int signo);
@@ -31,6 +29,9 @@ static int handle_config_reload(void *data) {
   config_reload();
   config_reapply_all();
   printstatus();
+  /* Reload the wallpaper only if its path or mode actually changed (the
+   * conditional reload in wallpaper.c avoids flashing on unrelated saves). */
+  reload_wallpaper();
 
   return 0;
 }
@@ -198,9 +199,6 @@ void run(char *startup_cmd) {
   setenv("ELECTRON_OZONE_PLATFORM_HINT", "wayland", 1);
   setenv("GDK_BACKEND", "wayland,x11", 1);
 
-  // Initialize wallpaper after display is ready
-  reload_wallpaper();
-
   if (fork() == 0) {
     execlp("dbus-update-activation-environment",
            "dbus-update-activation-environment", "WAYLAND_DISPLAY",
@@ -211,6 +209,10 @@ void run(char *startup_cmd) {
 
   if (!wlr_backend_start(backend))
     die("startup: backend_start");
+
+  /* Initialize wallpaper after the backend is up so outputs already exist
+   * when zbg starts (it binds the first output / waits for one). */
+  reload_wallpaper();
 
   if (startup_cmd) {
     int piperw[2];

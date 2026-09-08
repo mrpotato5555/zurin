@@ -522,6 +522,13 @@ uint32_t parse_modifiers(const char *str);
 uint32_t parse_key(const char *str);
 
 /* ========================================================================== */
+/*                            WALLPAPER FUNCTIONS                             */
+/* ========================================================================== */
+
+/** (Re)spawn the zbg wallpaper client; conditional on path/mode changes */
+void reload_wallpaper(void);
+
+/* ========================================================================== */
 /*                           DWINDLE LAYOUT FUNCTIONS                         */
 /* ========================================================================== */
 
