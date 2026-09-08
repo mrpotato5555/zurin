@@ -226,6 +226,16 @@ void createmon(struct wl_listener *listener, void *data) {
     wlr_output_layout_add_auto(output_layout, wlr_output);
   else
     wlr_output_layout_add(output_layout, wlr_output, m->m.x, m->m.y);
+
+  /* Place the scene output at the layout position immediately. updatemons()
+   * normally does this but never runs at startup — without it, content on
+   * monitors at non-zero layout coordinates is rendered outside every
+   * output viewport. Resolve the real box first so auto-placed outputs
+   * (m->m == -1,-1) get their computed position, not the sentinel. */
+  struct wlr_box box;
+  wlr_output_layout_get_box(output_layout, wlr_output, &box);
+  m->m = box;
+  wlr_scene_output_set_position(m->scene_output, m->m.x, m->m.y);
 }
 
 Monitor *dirtomon(enum wlr_direction dir) {

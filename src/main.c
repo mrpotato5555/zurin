@@ -234,6 +234,12 @@ void run(char *startup_cmd) {
   if (!wlr_backend_start(backend))
     die("startup: backend_start");
 
+  /* Outputs now exist: sync work areas, scene-output positions and layers.
+   * updatemons() is the only place that does this and it never runs at
+   * startup otherwise — without it, content on monitors placed at non-zero
+   * layout coordinates is rendered outside every output viewport. */
+  updatemons(NULL, NULL);
+
   /* Initialize wallpaper after the backend is up so outputs already exist
    * when zbg starts (it binds the first output / waits for one). */
   reload_wallpaper();
