@@ -345,7 +345,6 @@ void powermgrsetmode(struct wl_listener *listener, void *data) {
     return;
 
   wlr_output_state_init(&state);
-  m->gamma_lut_changed = 1;
   wlr_output_state_set_enabled(&state, event->mode);
 
   if (event->mode) {
@@ -388,7 +387,9 @@ void rendermon(struct wl_listener *listener, void *data) {
       goto skip;
   }
 
-  wlr_scene_output_commit(m->scene_output, NULL);
+  if (!wlr_scene_output_commit(m->scene_output, NULL))
+    wlr_log(WLR_ERROR, "Failed to commit frame for output %s",
+            m->wlr_output->name);
 
 skip:
 
@@ -464,8 +465,6 @@ void updatemons(struct wl_listener *listener, void *data) {
 
     if ((c = focustop(m)) && c->isfullscreen)
       resize(c, m->m, 0);
-
-    m->gamma_lut_changed = 1;
 
     config_head->state.x = m->m.x;
     config_head->state.y = m->m.y;

@@ -1174,7 +1174,6 @@ static int parse_gesture_type(const char *str) {
   if (!str) return -1;
   if (strcmp(str, "swipe") == 0) return 0;
   if (strcmp(str, "pinch") == 0) return 1;
-  if (strcmp(str, "hold") == 0) return 2;
   return -1;
 }
 
@@ -1242,7 +1241,12 @@ static void parse_gestures(toml_table_t *conf) {
     }
     free(kdup);
 
-    if (gesture < 0 || !parse_ok) { free(val.u.s); continue; }
+    if (gesture < 0 || !parse_ok) {
+      fprintf(stderr, "Zurin: gesture '%s': malformed gesture (ignored)\n",
+              keystr);
+      free(val.u.s);
+      continue;
+    }
     g->gesture = gesture;
 
     char *vdup = strdup(val.u.s);

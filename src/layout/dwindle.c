@@ -298,18 +298,6 @@ void dwindle_resize_window(Client *c, int dx, int dy) {
 /*                         LAYOUT INTERFACE                                   */
 /* ========================================================================== */
 
-/** Main layout arrange function (wrapper for dwindle_recalculate) */
-void layout_arrange(Monitor *m) { dwindle_recalculate(m); }
-
-/** Set floating state via layout - no-op for dwindle */
-void layout_set_floating(Client *c, int floating) {
-  (void)c;
-  (void)floating;
-}
-
-/** Toggle floating state via layout - no-op for dwindle */
-void layout_toggle_floating(Client *c) { (void)c; }
-
 /** Dwindle layout entry point */
 void dwindle(Monitor *m) { dwindle_recalculate(m); }
 

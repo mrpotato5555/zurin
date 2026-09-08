@@ -1,4 +1,5 @@
 #include "portal.h"
+#include "screenshot.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -462,6 +463,9 @@ static void source_on_result(struct Session *s, char *result) {
      * session instead of orphaning it in SESSION_PICKING forever. */
     if (pick_session && pick_session != s)
       consent_deny(pick_session);
+    /* Only one modal pick at a time: cancel any active screenshot
+     * selection before entering the portal window pick. */
+    screenshot_cancel();
     s->source = SOURCE_WINDOW;
     s->state = SESSION_PICKING;
     pick_session = s;
@@ -765,7 +769,7 @@ static int read_requested_types(sd_bus_message *m) {
   while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
     const char *key = NULL;
     if (sd_bus_message_read(m, "s", &key) < 0)
-      break;
+      goto malformed;
     if (key && strcmp(key, "types") == 0) {
       if (sd_bus_message_enter_container(m, 'v', "u") >= 0) {
         uint32_t types = 0;
@@ -779,6 +783,13 @@ static int read_requested_types(sd_bus_message *m) {
     }
     sd_bus_message_exit_container(m);
   }
+  sd_bus_message_exit_container(m);
+  return 0;
+
+malformed:
+  /* Malformed element: close the 'e' container and the enclosing 'a' so
+   * the message cursor is left balanced for the caller. */
+  sd_bus_message_exit_container(m);
   sd_bus_message_exit_container(m);
   return 0;
 }

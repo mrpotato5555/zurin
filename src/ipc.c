@@ -44,7 +44,6 @@ typedef struct IpcClient {
 } IpcClient;
 
 static char *apps_cache = NULL;
-static size_t apps_cache_len = 0;
 
 static int ipc_handle_connection(int fd, uint32_t mask, void *data);
 static int ipc_client_read(int fd, uint32_t mask, void *data);
@@ -59,7 +58,6 @@ static void ipc_process_command(IpcClient *c);
 void ipc_invalidate_apps_cache(void) {
   free(apps_cache);
   apps_cache = NULL;
-  apps_cache_len = 0;
 }
 
 static const char *ipc_get_apps_cache(void) {
@@ -102,7 +100,6 @@ static const char *ipc_get_apps_cache(void) {
     apps_cache = tmp;
   }
   snprintf(apps_cache + off, cap - (size_t)off, "]\n");
-  apps_cache_len = strlen(apps_cache);
   return apps_cache;
 }
 

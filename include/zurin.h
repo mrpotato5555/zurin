@@ -306,7 +306,6 @@ struct Monitor {
   unsigned int seltags;     /**< Selected tagset index (0 or 1) */
   unsigned int sellt;       /**< Selected layout index (0 or 1) */
   uint32_t tagset[2];       /**< Two tagsets for quick switching */
-  int gamma_lut_changed;    /**< Gamma LUT needs update */
   char ltsymbol[16];        /**< Current layout symbol string */
   int asleep;
   struct Node *dwindle_roots[TAGCOUNT]; /**< Per-workspace dwindle tree roots */
@@ -353,7 +352,6 @@ typedef struct {
 #define GESTURE_SWIPE_RIGHT 3
 #define GESTURE_PINCH_IN    4
 #define GESTURE_PINCH_OUT   5
-#define GESTURE_HOLD        6
 
 typedef struct {
   int gesture;
@@ -402,22 +400,6 @@ typedef struct {
 } KeyboardConfig;
 
 typedef struct {
-  uint32_t mods;
-  uint32_t key;
-  char *action;
-  void (*func)(const Arg *);
-  Arg arg;
-} Keybind;
-
-typedef struct {
-  uint32_t mods;
-  uint32_t button;
-  char *action;
-  void (*func)(const Arg *);
-  Arg arg;
-} Mousebind;
-
-typedef struct {
   char *name;
   char *command;
 } App;
@@ -441,10 +423,6 @@ typedef struct {
   size_t monitor_count;
   AppearanceConfig appearance;
   KeyboardConfig keyboard;
-  Keybind *keybinds;
-  size_t keybind_count;
-  Mousebind *mousebinds;
-  size_t mousebind_count;
   Rule *rules;
   size_t rules_count;
   Layout *layouts;
@@ -548,13 +526,6 @@ void dwindle_resize_window(Client *c, int dx, int dy);
 void dwindle_free_monitor(Monitor *m);
 /** Main dwindle arrangement function */
 void dwindle(Monitor *m);
-
-/** Generic layout arrange function */
-void layout_arrange(Monitor *m);
-/** Set floating state via layout system */
-void layout_set_floating(Client *c, int floating);
-/** Toggle floating state via layout system */
-void layout_toggle_floating(Client *c);
 
 /* ========================================================================== */
 /*                            UTILITY FUNCTIONS                               */
