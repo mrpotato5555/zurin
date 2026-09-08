@@ -855,10 +855,23 @@ void setfullscreen(Client *c, int fullscreen) {
 void setlayout(const Arg *arg) {
   if (!selmon)
     return;
-  if (!arg || !arg->v || arg->v != selmon->lt[selmon->sellt])
+
+  /* Defensive guard: only accept arg->v pointing inside cfg.layouts
+   * (config "setlayout N" used to store atoi() in the same union). */
+  const Layout *l = NULL;
+  if (arg && arg->v && cfg.layouts && cfg.layouts_count > 0) {
+    uintptr_t p = (uintptr_t)arg->v;
+    uintptr_t base = (uintptr_t)cfg.layouts;
+    uintptr_t end = base + cfg.layouts_count * sizeof(Layout);
+    if (p >= base && p < end && (p - base) % sizeof(Layout) == 0)
+      l = (const Layout *)arg->v;
+  }
+
+  if (!l || l != selmon->lt[selmon->sellt])
     selmon->sellt ^= 1;
-  if (arg && arg->v)
-    selmon->lt[selmon->sellt] = (Layout *)arg->v;
+  if (l)
+    selmon->lt[selmon->sellt] = l;
+
   snprintf(selmon->ltsymbol, sizeof(selmon->ltsymbol), "%s",
            selmon->lt[selmon->sellt]->symbol);
   arrange(selmon);
@@ -904,6 +917,9 @@ void setsel(struct wl_listener *listener, void *data) {
 
 /** Spawn a subprocess (keybind action) */
 void spawn(const Arg *arg) {
+  /* Defensive guard: never dereference a missing/empty argv. */
+  if (!arg || !arg->v || !((char **)arg->v)[0])
+    return;
   if (fork() == 0) {
     dup2(STDERR_FILENO, STDOUT_FILENO);
     setsid();

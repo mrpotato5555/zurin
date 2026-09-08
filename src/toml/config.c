@@ -11,6 +11,17 @@ Config cfg = {0};
 static int config_has_loaded = 0;
 static int config_initialized = 0;
 
+/* Default bind arrays. setup_defaults() points these at its own static
+ * storage; they live for the whole process and are never freed. */
+static size_t default_keys_count = 0;
+static size_t default_buttons_count = 0;
+static size_t default_gestures_count = 0;
+static size_t default_rules_count = 0;
+static Key *default_keys = NULL;
+static Button *default_buttons = NULL;
+static Gesture *default_gestures = NULL;
+static Rule *default_rules = NULL;
+
 extern void spawn(const Arg *arg);
 extern void focusstack(const Arg *arg);
 extern void zoom(const Arg *arg);
@@ -46,19 +57,27 @@ static void parse_rules(toml_table_t *conf);
 static void setup_defaults(void);
 
 static void parse_color(const char *str, float out[4]) {
-  if (!str) {
+  if (!str || !*str) {
     out[0] = out[1] = out[2] = 0.0f;
     out[3] = 1.0f;
     return;
   }
 
   unsigned int hex = 0;
+  int n;
   if (str[0] == '0' && str[1] == 'x')
-    sscanf(str + 2, "%x", &hex);
+    n = sscanf(str + 2, "%8x", &hex);
   else if (str[0] == '#')
-    sscanf(str + 1, "%x", &hex);
+    n = sscanf(str + 1, "%8x", &hex);
   else
-    sscanf(str, "%x", &hex);
+    n = sscanf(str, "%8x", &hex);
+
+  if (n != 1) {
+    fprintf(stderr, "Zurin: invalid color '%s' (using opaque black)\n", str);
+    out[0] = out[1] = out[2] = 0.0f;
+    out[3] = 1.0f;
+    return;
+  }
 
   out[0] = ((hex >> 24) & 0xFF) / 255.0f;
   out[1] = ((hex >> 16) & 0xFF) / 255.0f;
@@ -279,22 +298,153 @@ static void setup_defaults(void) {
   cfg.scroll_method = LIBINPUT_CONFIG_SCROLL_2FG;
   cfg.click_method = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
   cfg.log_level = WLR_INFO;
+
+  /* Record the default bind arrays so reloads can rebuild from scratch. */
+  default_keys = keys;
+  default_keys_count = cfg.keys_count;
+  default_buttons = buttons;
+  default_buttons_count = cfg.buttons_count;
+  default_gestures = gestures;
+  default_gestures_count = cfg.gestures_count;
+  default_rules = rules;
+  default_rules_count = cfg.rules_count;
+}
+
+/** Free a NULL-terminated argv array allocated by the bind parsers. */
+static void free_argv(char **argv) {
+  if (!argv)
+    return;
+  for (int i = 0; argv[i]; i++)
+    free(argv[i]);
+  free(argv);
+}
+
+/**
+ * Free the heap-allocated parts of the TOML portion of a keys array.
+ * After parsing, arrays are laid out [TOML binds | static defaults], so the
+ * TOML entries are the leading (count - default_keys_count) slots.
+ */
+static void free_keys_toml(Key *keys, size_t count) {
+  if (!keys)
+    return;
+  size_t toml_count =
+      count > default_keys_count ? count - default_keys_count : 0;
+  for (size_t i = 0; i < toml_count; i++) {
+    if (keys[i].func == spawn && keys[i].arg.v)
+      free_argv((char **)keys[i].arg.v);
+  }
+}
+
+/** Free the heap-allocated parts of the TOML portion of a gestures array. */
+static void free_gestures_toml(Gesture *gestures, size_t count) {
+  if (!gestures)
+    return;
+  size_t toml_count =
+      count > default_gestures_count ? count - default_gestures_count : 0;
+  for (size_t i = 0; i < toml_count; i++) {
+    if (gestures[i].func == spawn && gestures[i].arg.v)
+      free_argv((char **)gestures[i].arg.v);
+  }
+}
+
+/** Free the strdup'd id/title of the TOML portion of a rules array. */
+static void free_rules_toml(Rule *rules, size_t count) {
+  if (!rules)
+    return;
+  size_t toml_count =
+      count > default_rules_count ? count - default_rules_count : 0;
+  for (size_t i = 0; i < toml_count; i++) {
+    free((void *)rules[i].id);
+    free((void *)rules[i].title);
+  }
+}
+
+/**
+ * Free all dynamically allocated bind arrays (TOML portions included).
+ * Safe no-op when the arrays still point at static defaults. Nulls the
+ * pointers so a second call can never double-free.
+ */
+static void free_toml_binds(void) {
+  if (!config_has_loaded)
+    return;
+  if (cfg.keys && cfg.keys != default_keys) {
+    free_keys_toml(cfg.keys, cfg.keys_count);
+    free(cfg.keys);
+  }
+  cfg.keys = NULL;
+  cfg.keys_count = 0;
+  if (cfg.buttons && cfg.buttons != default_buttons)
+    free(cfg.buttons);
+  cfg.buttons = NULL;
+  cfg.buttons_count = 0;
+  if (cfg.gestures && cfg.gestures != default_gestures) {
+    free_gestures_toml(cfg.gestures, cfg.gestures_count);
+    free(cfg.gestures);
+  }
+  cfg.gestures = NULL;
+  cfg.gestures_count = 0;
+  if (cfg.rules && cfg.rules != default_rules) {
+    free_rules_toml(cfg.rules, cfg.rules_count);
+    free(cfg.rules);
+  }
+  cfg.rules = NULL;
+  cfg.rules_count = 0;
+}
+
+/** Restore the keys array to the static defaults. */
+static void reset_keys(void) {
+  if (config_has_loaded && cfg.keys && cfg.keys != default_keys) {
+    free_keys_toml(cfg.keys, cfg.keys_count);
+    free(cfg.keys);
+  }
+  cfg.keys = default_keys;
+  cfg.keys_count = default_keys_count;
+}
+
+/** Restore the buttons array to the static defaults. */
+static void reset_buttons(void) {
+  if (config_has_loaded && cfg.buttons && cfg.buttons != default_buttons)
+    free(cfg.buttons);
+  cfg.buttons = default_buttons;
+  cfg.buttons_count = default_buttons_count;
+}
+
+/** Restore the gestures array to the static defaults. */
+static void reset_gestures(void) {
+  if (config_has_loaded && cfg.gestures && cfg.gestures != default_gestures) {
+    free_gestures_toml(cfg.gestures, cfg.gestures_count);
+    free(cfg.gestures);
+  }
+  cfg.gestures = default_gestures;
+  cfg.gestures_count = default_gestures_count;
+}
+
+/** Restore the rules array to the static defaults. */
+static void reset_rules(void) {
+  if (config_has_loaded && cfg.rules && cfg.rules != default_rules) {
+    free_rules_toml(cfg.rules, cfg.rules_count);
+    free(cfg.rules);
+  }
+  cfg.rules = default_rules;
+  cfg.rules_count = default_rules_count;
 }
 
 static FILE *try_open_config(char *resolved_path, size_t path_size) {
   FILE *fp = NULL;
-  const char *home = getenv("HOME");
 
-  if (home) {
-    snprintf(resolved_path, path_size, "%s/.config/zurin/config.toml", home);
+  /* Production precedence: XDG_CONFIG_HOME, then ~/.config, then ./config.toml
+   * as a dev fallback, then /etc. */
+  const char *xdg_config = getenv("XDG_CONFIG_HOME");
+  if (xdg_config && xdg_config[0]) {
+    snprintf(resolved_path, path_size, "%s/zurin/config.toml", xdg_config);
     fp = fopen(resolved_path, "r");
     if (fp)
       return fp;
   }
 
-  const char *xdg_config = getenv("XDG_CONFIG_HOME");
-  if (xdg_config) {
-    snprintf(resolved_path, path_size, "%s/zurin/config.toml", xdg_config);
+  const char *home = getenv("HOME");
+  if (home) {
+    snprintf(resolved_path, path_size, "%s/.config/zurin/config.toml", home);
     fp = fopen(resolved_path, "r");
     if (fp)
       return fp;
@@ -335,7 +485,8 @@ int config_load(const char *path) {
 
   if (!fp) {
     fprintf(stderr, "Zurin: No config file found (using defaults)\n");
-    fprintf(stderr, "  Searched: ~/.config/zurin/config.toml, ./config.toml\n");
+    fprintf(stderr, "  Searched: XDG_CONFIG_HOME, ~/.config/zurin, "
+                    "./config.toml, /etc/zurin\n");
     return 0;
   }
 
@@ -345,12 +496,15 @@ int config_load(const char *path) {
 
   if (!conf) {
     fprintf(stderr, "Zurin: Config parse error: %s\n", errbuf);
+    /* Failed parse: leave the previously loaded config untouched. */
     return -1;
   }
 
   free(cfg.config_path);
   cfg.config_path = strdup(resolved_path);
 
+  /* parse_apps must run before parse_keybinds so that "spawn terminal" and
+   * "spawn menu" resolve against the freshly loaded commands. */
   parse_env(conf);
   parse_apps(conf);
   parse_autostart(conf);
@@ -372,152 +526,225 @@ int config_load(const char *path) {
 
 static void parse_env(toml_table_t *conf) {
   toml_table_t *env = toml_table_in(conf, "env");
-  if (!env)
-    return;
 
-  int count = toml_table_nkval(env);
-  if (count <= 0)
-    return;
+  char **keys = NULL;
+  char **values = NULL;
+  size_t n = 0;
 
-  cfg.env_keys = calloc(count, sizeof(char *));
-  cfg.env_values = calloc(count, sizeof(char *));
-  cfg.env_count = 0;
+  if (env) {
+    int count = toml_table_nkval(env);
+    if (count > 0) {
+      keys = calloc(count, sizeof(char *));
+      values = calloc(count, sizeof(char *));
+      if (!keys || !values) {
+        fprintf(stderr, "Zurin: out of memory parsing [env]\n");
+        free(keys);
+        free(values);
+        return;
+      }
 
-  for (int i = 0;; i++) {
-    const char *key = toml_key_in(env, i);
-    if (!key)
-      break;
+      for (int i = 0;; i++) {
+        const char *key = toml_key_in(env, i);
+        if (!key)
+          break;
 
-    toml_datum_t val = toml_string_in(env, key);
-    if (val.ok) {
-      cfg.env_keys[cfg.env_count] = strdup(key);
-      cfg.env_values[cfg.env_count] = val.u.s;
-      cfg.env_count++;
+        toml_datum_t val = toml_string_in(env, key);
+        if (val.ok) {
+          keys[n] = strdup(key);
+          values[n] = val.u.s;
+          n++;
+        }
+      }
     }
   }
+
+  if (config_has_loaded) {
+    for (size_t i = 0; i < cfg.env_count; i++) {
+      free(cfg.env_keys[i]);
+      free(cfg.env_values[i]);
+    }
+    free(cfg.env_keys);
+    free(cfg.env_values);
+  }
+
+  cfg.env_keys = keys;
+  cfg.env_values = values;
+  cfg.env_count = n;
 }
 
 static void parse_apps(toml_table_t *conf) {
-  // Set defaults first
-  cfg.terminal = strdup("kitty --single-instance");
-  cfg.menu = strdup("wmenu-run");
+  char *terminal = strdup("kitty --single-instance");
+  char *menu = strdup("wmenu-run");
+
+  App *new_apps = NULL;
+  size_t new_apps_count = 0;
 
   toml_table_t *apps = toml_table_in(conf, "apps");
-  if (!apps)
-    return;
+  if (apps) {
+    int count = 0;
+    for (int i = 0; toml_key_in(apps, i) != NULL; i++) {
+      count++;
+    }
 
-  // Count string keys in [apps] section
-  int count = 0;
-  for (int i = 0; toml_key_in(apps, i) != NULL; i++) {
-    count++;
-  }
+    if (count > 0) {
+      new_apps = calloc(count, sizeof(App));
+      if (!new_apps) {
+        fprintf(stderr, "Zurin: out of memory parsing [apps]\n");
+      } else {
+        size_t n = 0;
+        for (int i = 0;; i++) {
+          const char *key = toml_key_in(apps, i);
+          if (!key)
+            break;
 
-  if (count <= 0)
-    return;
+          toml_datum_t cmd = toml_string_in(apps, key);
+          if (cmd.ok) {
+            new_apps[n].name = strdup(key);
+            new_apps[n].command = cmd.u.s;
+            n++;
 
-  cfg.apps = calloc(count, sizeof(App));
-  cfg.apps_count = 0;
-
-  for (int i = 0;; i++) {
-    const char *key = toml_key_in(apps, i);
-    if (!key)
-      break;
-
-    toml_datum_t cmd = toml_string_in(apps, key);
-    if (cmd.ok) {
-      cfg.apps[cfg.apps_count].name = strdup(key);
-      cfg.apps[cfg.apps_count].command = cmd.u.s;
-      cfg.apps_count++;
-
-      // Update legacy pointers
-      if (strcmp(key, "terminal") == 0) {
-        free(cfg.terminal);
-        cfg.terminal = strdup(cmd.u.s);
-      }
-      if (strcmp(key, "menu") == 0) {
-        free(cfg.menu);
-        cfg.menu = strdup(cmd.u.s);
+            /* Update legacy pointers */
+            if (strcmp(key, "terminal") == 0) {
+              free(terminal);
+              terminal = strdup(cmd.u.s);
+            }
+            if (strcmp(key, "menu") == 0) {
+              free(menu);
+              menu = strdup(cmd.u.s);
+            }
+          }
+        }
+        new_apps_count = n;
       }
     }
   }
+
+  if (config_has_loaded) {
+    for (size_t i = 0; i < cfg.apps_count; i++) {
+      free(cfg.apps[i].name);
+      free(cfg.apps[i].command);
+    }
+    free(cfg.apps);
+    free(cfg.terminal);
+    free(cfg.menu);
+  }
+
+  cfg.apps = new_apps;
+  cfg.apps_count = new_apps_count;
+  cfg.terminal = terminal;
+  cfg.menu = menu;
 }
 
 static void parse_autostart(toml_table_t *conf) {
   toml_array_t *autostart = toml_array_in(conf, "autostart");
-  if (!autostart)
-    return;
 
-  int count = toml_array_nelem(autostart);
-  if (count <= 0)
-    return;
+  AutostartCmd *new_autostart = NULL;
+  size_t n = 0;
 
-  cfg.autostart = calloc(count, sizeof(AutostartCmd));
-  cfg.autostart_count = 0;
+  if (autostart) {
+    int count = toml_array_nelem(autostart);
+    if (count > 0) {
+      new_autostart = calloc(count, sizeof(AutostartCmd));
+      if (!new_autostart) {
+        fprintf(stderr, "Zurin: out of memory parsing [autostart]\n");
+        return;
+      }
 
-  for (int i = 0; i < count; i++) {
-    toml_datum_t cmd = toml_string_at(autostart, i);
-    if (cmd.ok) {
-      cfg.autostart[cfg.autostart_count].command = cmd.u.s;
-      cfg.autostart[cfg.autostart_count].once = 1;
-      cfg.autostart_count++;
+      for (int i = 0; i < count; i++) {
+        toml_datum_t cmd = toml_string_at(autostart, i);
+        if (cmd.ok) {
+          new_autostart[n].command = cmd.u.s;
+          new_autostart[n].once = 1;
+          n++;
+        }
+      }
     }
   }
+
+  if (config_has_loaded) {
+    for (size_t i = 0; i < cfg.autostart_count; i++)
+      free(cfg.autostart[i].command);
+    free(cfg.autostart);
+  }
+
+  cfg.autostart = new_autostart;
+  cfg.autostart_count = n;
 }
 
 static void parse_monitors(toml_table_t *conf) {
   toml_table_t *monitors = toml_table_in(conf, "monitors");
-  if (!monitors)
-    return;
 
-  int count = toml_table_ntab(monitors);
-  if (count <= 0)
-    return;
+  MonitorConfig *new_monitors = NULL;
+  size_t n = 0;
 
-  cfg.monitors = calloc(count, sizeof(MonitorConfig));
-  cfg.monitor_count = 0;
+  if (monitors) {
+    int count = toml_table_ntab(monitors);
+    if (count > 0) {
+      new_monitors = calloc(count, sizeof(MonitorConfig));
+      if (!new_monitors) {
+        fprintf(stderr, "Zurin: out of memory parsing [monitors]\n");
+        return;
+      }
 
-  for (int i = 0;; i++) {
-    const char *name = toml_key_in(monitors, i);
-    if (!name)
-      break;
+      for (int i = 0;; i++) {
+        const char *name = toml_key_in(monitors, i);
+        if (!name)
+          break;
 
-    toml_table_t *mon = toml_table_in(monitors, name);
-    if (!mon)
-      continue;
+        toml_table_t *mon = toml_table_in(monitors, name);
+        if (!mon)
+          continue;
 
-    MonitorConfig *m = &cfg.monitors[cfg.monitor_count];
-    m->name = strdup(name);
-    m->enabled = 1;
+        MonitorConfig *m = &new_monitors[n];
+        m->name = strdup(name);
+        m->enabled = 1;
 
-    toml_datum_t w = toml_int_in(mon, "width");
-    m->width = w.ok ? (int)w.u.i : 1920;
+        toml_datum_t w = toml_int_in(mon, "width");
+        m->width = w.ok ? (int)w.u.i : 1920;
 
-    toml_datum_t h = toml_int_in(mon, "height");
-    m->height = h.ok ? (int)h.u.i : 1080;
+        toml_datum_t h = toml_int_in(mon, "height");
+        m->height = h.ok ? (int)h.u.i : 1080;
 
-    toml_datum_t r = toml_int_in(mon, "refresh_rate");
-    m->refresh_rate = r.ok ? (int)r.u.i : 60;
+        toml_datum_t r = toml_int_in(mon, "refresh_rate");
+        m->refresh_rate = r.ok ? (int)r.u.i : 60;
 
-    toml_datum_t s = toml_double_in(mon, "scale");
-    m->scale = s.ok ? (float)s.u.d : 1.0f;
+        toml_datum_t s = toml_double_in(mon, "scale");
+        m->scale = s.ok ? (float)s.u.d : 1.0f;
 
-    toml_datum_t x = toml_int_in(mon, "x");
-    m->x = x.ok ? (int)x.u.i : 0;
+        toml_datum_t x = toml_int_in(mon, "x");
+        m->x = x.ok ? (int)x.u.i : 0;
 
-    toml_datum_t y = toml_int_in(mon, "y");
-    m->y = y.ok ? (int)y.u.i : 0;
+        toml_datum_t y = toml_int_in(mon, "y");
+        m->y = y.ok ? (int)y.u.i : 0;
 
-    cfg.monitor_count++;
+        n++;
+      }
+    }
   }
+
+  if (config_has_loaded) {
+    for (size_t i = 0; i < cfg.monitor_count; i++)
+      free(cfg.monitors[i].name);
+    free(cfg.monitors);
+  }
+
+  cfg.monitors = new_monitors;
+  cfg.monitor_count = n;
 }
 
 static void parse_appearance(toml_table_t *conf) {
   cfg.appearance.gaps_in = 5;
   cfg.appearance.gaps_out = 10;
   cfg.appearance.border_width = 2;
+  cfg.appearance.active_opacity = 1.0f;
+  cfg.appearance.inactive_opacity = 1.0f;
   parse_color("0x005577ff", cfg.appearance.active_border_color);
   parse_color("0x444444ff", cfg.appearance.inactive_border_color);
   parse_color("0x222222ff", cfg.appearance.background_color);
+
+  if (config_has_loaded)
+    free(cfg.appearance.wallpaper_path);
+  cfg.appearance.wallpaper_path = NULL;
 
   toml_table_t *settings = toml_table_in(conf, "settings");
   if (!settings)
@@ -571,8 +798,6 @@ static void parse_appearance(toml_table_t *conf) {
   if (wp.ok) {
     cfg.appearance.wallpaper_path = expand_path(wp.u.s);
     free(wp.u.s);
-  } else {
-    cfg.appearance.wallpaper_path = NULL;
   }
 
   cfg.appearance.wallpaper_mode = 0; // default fill
@@ -583,45 +808,56 @@ static void parse_appearance(toml_table_t *conf) {
 }
 
 static void parse_keyboard(toml_table_t *conf) {
-  cfg.keyboard.layout = strdup("pt");
-  cfg.keyboard.variant = strdup("");
-  cfg.keyboard.options = strdup("");
+  char *layout = strdup("pt");
+  char *variant = strdup("");
+  char *options = strdup("");
   cfg.keyboard.repeat_rate = 25;
   cfg.keyboard.repeat_delay = 600;
 
   toml_table_t *settings = toml_table_in(conf, "settings");
-  if (!settings)
-    return;
+  if (settings) {
+    toml_table_t *keyboard = toml_table_in(settings, "keyboard");
+    if (keyboard) {
+      toml_datum_t l = toml_string_in(keyboard, "layout");
+      if (l.ok) {
+        free(layout);
+        layout = l.u.s;
+      }
 
-  toml_table_t *keyboard = toml_table_in(settings, "keyboard");
-  if (!keyboard)
-    return;
+      toml_datum_t o = toml_string_in(keyboard, "options");
+      if (o.ok) {
+        free(options);
+        options = o.u.s;
+      }
 
-  toml_datum_t layout = toml_string_in(keyboard, "layout");
-  if (layout.ok) {
+      toml_datum_t rate = toml_int_in(keyboard, "repeat_rate");
+      if (rate.ok)
+        cfg.keyboard.repeat_rate = (int)rate.u.i;
+
+      toml_datum_t delay = toml_int_in(keyboard, "repeat_delay");
+      if (delay.ok)
+        cfg.keyboard.repeat_delay = (int)delay.u.i;
+    }
+  }
+
+  if (config_has_loaded) {
     free(cfg.keyboard.layout);
-    cfg.keyboard.layout = layout.u.s;
-    cfg.xkb_rules.layout = layout.u.s;
-  }
-
-  toml_datum_t options = toml_string_in(keyboard, "options");
-  if (options.ok) {
+    free(cfg.keyboard.variant);
     free(cfg.keyboard.options);
-    cfg.keyboard.options = options.u.s;
-    cfg.xkb_rules.options = options.u.s;
   }
 
-  toml_datum_t rate = toml_int_in(keyboard, "repeat_rate");
-  if (rate.ok) {
-    cfg.keyboard.repeat_rate = (int)rate.u.i;
-    cfg.repeat_rate = (int)rate.u.i;
-  }
+  cfg.keyboard.layout = layout;
+  cfg.keyboard.variant = variant;
+  cfg.keyboard.options = options;
 
-  toml_datum_t delay = toml_int_in(keyboard, "repeat_delay");
-  if (delay.ok) {
-    cfg.keyboard.repeat_delay = (int)delay.u.i;
-    cfg.repeat_delay = (int)delay.u.i;
-  }
+  /* Keep xkb_rule_names pointing at the freshly allocated strings so reloads
+   * never leave them dangling at the previous heap allocations (C10). */
+  cfg.xkb_rules.layout = cfg.keyboard.layout;
+  cfg.xkb_rules.variant = cfg.keyboard.variant;
+  cfg.xkb_rules.options = cfg.keyboard.options;
+
+  cfg.repeat_rate = cfg.keyboard.repeat_rate;
+  cfg.repeat_delay = cfg.keyboard.repeat_delay;
 }
 
 static void (*get_action_func(const char *name))(const Arg *arg) {
@@ -663,19 +899,21 @@ static void (*get_action_func(const char *name))(const Arg *arg) {
 
 static void parse_keybinds(toml_table_t *conf) {
   toml_table_t *keys = toml_table_in(conf, "keybinds");
-  if (!keys)
+  if (!keys || toml_table_nkval(keys) <= 0) {
+    reset_keys();
     return;
+  }
 
   int count = toml_table_nkval(keys);
-  if (count <= 0)
+
+  Key *new_keys = calloc(default_keys_count + count, sizeof(Key));
+  if (!new_keys) {
+    fprintf(stderr, "Zurin: out of memory parsing [keybinds]\n");
     return;
+  }
 
-  int old_count = cfg.keys_count;
-  int new_count = old_count + count;
-
-  Key *old_keys_data = cfg.keys;
-  Key *new_keys = calloc(new_count, sizeof(Key));
-
+  /* keybinding() is first-wins, so TOML binds must come BEFORE the defaults
+   * to be able to override them: [TOML | defaults]. */
   int added = 0;
   for (int i = 0;; i++) {
     const char *keystr = toml_key_in(keys, i);
@@ -707,38 +945,76 @@ static void parse_keybinds(toml_table_t *conf) {
     char *cmd = strtok(vdup, " ");
     char *argstr = strtok(NULL, "");
 
-    k->func = get_action_func(cmd);
+    if (cmd) {
+      k->func = get_action_func(cmd);
+      if (!k->func)
+        fprintf(stderr,
+                "Zurin: keybind '%s': unknown action '%s' (ignored)\n", keystr,
+                cmd);
+    }
 
     if (k->func) {
-      if (strcmp(cmd, "spawn") == 0 && argstr) {
-        char *cmd_to_parse = strdup(argstr);
+      if (strcmp(cmd, "spawn") == 0) {
+        if (!argstr) {
+          fprintf(stderr,
+                  "Zurin: keybind '%s': spawn requires a command (ignored)\n",
+                  keystr);
+          k->func = NULL;
+        } else {
+          char *cmd_to_parse = strdup(argstr);
 
-        if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+          if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+            free(cmd_to_parse);
+            cmd_to_parse = strdup(cfg.terminal);
+          } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
+            free(cmd_to_parse);
+            cmd_to_parse = strdup(cfg.menu);
+          }
+
+          int argc = 0;
+          char *tmp = strdup(cmd_to_parse);
+          char *t = strtok(tmp, " ");
+          while (t) {
+            argc++;
+            t = strtok(NULL, " ");
+          }
+          free(tmp);
+
+          if (argc == 0) {
+            /* e.g. "spawn   " (whitespace only) — argv would be empty. */
+            fprintf(stderr,
+                    "Zurin: keybind '%s': spawn requires a command (ignored)\n",
+                    keystr);
+            k->func = NULL;
+          } else {
+            char **argv = calloc(argc + 2, sizeof(char *));
+            if (!argv) {
+              fprintf(stderr,
+                      "Zurin: out of memory parsing [keybinds]\n");
+              k->func = NULL;
+            } else {
+              int ac = 0;
+              char *p = strtok(cmd_to_parse, " ");
+              while (p) {
+                argv[ac++] = strdup(p);
+                p = strtok(NULL, " ");
+              }
+              k->arg.v = (const void *)argv;
+            }
+          }
           free(cmd_to_parse);
-          cmd_to_parse = strdup(cfg.terminal);
-        } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
-          free(cmd_to_parse);
-          cmd_to_parse = strdup(cfg.menu);
         }
-
-        int argc = 0;
-        char *tmp = strdup(cmd_to_parse);
-        char *t = strtok(tmp, " ");
-        while (t) {
-          argc++;
-          t = strtok(NULL, " ");
+      } else if (strcmp(cmd, "setlayout") == 0 && argstr) {
+        int idx = atoi(argstr) - 1;
+        if (idx >= 0 && idx < (int)cfg.layouts_count && cfg.layouts) {
+          k->arg.v = (const void *)&cfg.layouts[idx];
+        } else {
+          fprintf(stderr,
+                  "Zurin: keybind '%s': setlayout: invalid layout '%s' "
+                  "(ignored)\n",
+                  keystr, argstr);
+          k->func = NULL;
         }
-        free(tmp);
-
-        char **argv = calloc(argc + 2, sizeof(char *));
-        int ac = 0;
-        char *p = strtok(cmd_to_parse, " ");
-        while (p) {
-          argv[ac++] = strdup(p);
-          p = strtok(NULL, " ");
-        }
-        k->arg.v = (const void *)argv;
-        free(cmd_to_parse);
       } else if (strcmp(cmd, "workspace") == 0 && argstr) {
         int ws = atoi(argstr);
         if (ws >= 1 && ws <= 10)
@@ -755,17 +1031,22 @@ static void parse_keybinds(toml_table_t *conf) {
     }
 
     free(vdup);
+    free(val.u.s); /* C2: toml_string_in returns a heap copy */
     added++;
   }
 
-  if (old_keys_data && old_count > 0) {
-    memcpy(&new_keys[added], old_keys_data, old_count * sizeof(Key));
+  /* Defaults trail the TOML binds; keybinding() is first-wins so TOML
+   * entries shadow same-key defaults. */
+  if (default_keys_count > 0)
+    memcpy(new_keys + added, default_keys, default_keys_count * sizeof(Key));
+
+  if (config_has_loaded && cfg.keys && cfg.keys != default_keys) {
+    free_keys_toml(cfg.keys, cfg.keys_count);
+    free(cfg.keys);
   }
-  if (config_has_loaded && old_keys_data)
-    free(old_keys_data);
 
   cfg.keys = new_keys;
-  cfg.keys_count = added + old_count;
+  cfg.keys_count = added + default_keys_count;
 }
 
 static uint32_t parse_mouse_button(const char *str) {
@@ -789,19 +1070,29 @@ static void (*get_mouse_action_func(const char *name))(const Arg *arg) {
 
 static void parse_mousebinds(toml_table_t *conf) {
   toml_table_t *mouse = toml_table_in(conf, "keybinds");
-  if (!mouse) return;
+  if (!mouse) {
+    reset_buttons();
+    return;
+  }
   mouse = toml_table_in(mouse, "mouse");
-  if (!mouse) return;
+  if (!mouse) {
+    reset_buttons();
+    return;
+  }
 
   int count = toml_table_nkval(mouse);
-  if (count <= 0) return;
+  if (count <= 0) {
+    reset_buttons();
+    return;
+  }
 
-  int old_count = cfg.buttons_count;
-  int new_count = old_count + count;
+  Button *new_buttons = calloc(default_buttons_count + count, sizeof(Button));
+  if (!new_buttons) {
+    fprintf(stderr, "Zurin: out of memory parsing [keybinds.mouse]\n");
+    return;
+  }
 
-  Button *old_buttons_data = cfg.buttons;
-  Button *new_buttons = calloc(new_count, sizeof(Button));
-
+  /* buttonpress() is first-wins: TOML binds come BEFORE the defaults. */
   int added = 0;
   for (int i = 0;; i++) {
     const char *keystr = toml_key_in(mouse, i);
@@ -828,7 +1119,13 @@ static void parse_mousebinds(toml_table_t *conf) {
     free(kdup);
 
     char *action = strdup(val.u.s);
-    b->func = get_mouse_action_func(action);
+    if (action) {
+      b->func = get_mouse_action_func(action);
+      if (!b->func)
+        fprintf(stderr,
+                "Zurin: mousebind '%s': unknown action '%s' (ignored)\n",
+                keystr, action);
+    }
     if (b->func) {
       if (strcmp(action, "move") == 0)
         b->arg.ui = CurMove;
@@ -842,14 +1139,16 @@ static void parse_mousebinds(toml_table_t *conf) {
       added++;
   }
 
-  if (old_buttons_data && old_count > 0) {
-    memcpy(&new_buttons[added], old_buttons_data, old_count * sizeof(Button));
-  }
-  if (config_has_loaded && old_buttons_data)
-    free(old_buttons_data);
+  /* Defaults trail the TOML binds so TOML entries win. */
+  if (default_buttons_count > 0)
+    memcpy(new_buttons + added, default_buttons,
+           default_buttons_count * sizeof(Button));
+
+  if (config_has_loaded && cfg.buttons && cfg.buttons != default_buttons)
+    free(cfg.buttons);
 
   cfg.buttons = new_buttons;
-  cfg.buttons_count = added + old_count;
+  cfg.buttons_count = added + default_buttons_count;
 }
 
 static int parse_gesture_type(const char *str) {
@@ -876,17 +1175,20 @@ static int parse_gesture_direction(const char *str, int type) {
 
 static void parse_gestures(toml_table_t *conf) {
   toml_table_t *gestures = toml_table_in(conf, "gestures");
-  if (!gestures) return;
+  if (!gestures || toml_table_nkval(gestures) <= 0) {
+    reset_gestures();
+    return;
+  }
 
   int count = toml_table_nkval(gestures);
-  if (count <= 0) return;
 
-  int old_count = cfg.gestures_count;
-  int new_count = old_count + count;
+  Gesture *new_gestures = calloc(default_gestures_count + count, sizeof(Gesture));
+  if (!new_gestures) {
+    fprintf(stderr, "Zurin: out of memory parsing [gestures]\n");
+    return;
+  }
 
-  Gesture *old_gestures_data = cfg.gestures;
-  Gesture *new_gestures = calloc(new_count, sizeof(Gesture));
-
+  /* Gestures are matched first-wins: TOML entries come BEFORE the defaults. */
   int added = 0;
   for (int i = 0;; i++) {
     const char *keystr = toml_key_in(gestures, i);
@@ -927,29 +1229,56 @@ static void parse_gestures(toml_table_t *conf) {
     char *vdup = strdup(val.u.s);
     char *cmd = strtok(vdup, " ");
     char *argstr = strtok(NULL, "");
-    g->func = get_action_func(cmd);
+
+    if (cmd) {
+      g->func = get_action_func(cmd);
+      if (!g->func)
+        fprintf(stderr,
+                "Zurin: gesture '%s': unknown action '%s' (ignored)\n", keystr,
+                cmd);
+    }
 
     if (g->func) {
-      if (strcmp(cmd, "spawn") == 0 && argstr) {
-        char *cmd_to_parse = strdup(argstr);
-        if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+      if (strcmp(cmd, "spawn") == 0) {
+        if (!argstr) {
+          fprintf(stderr,
+                  "Zurin: gesture '%s': spawn requires a command (ignored)\n",
+                  keystr);
+          g->func = NULL;
+        } else {
+          char *cmd_to_parse = strdup(argstr);
+          if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
+            free(cmd_to_parse);
+            cmd_to_parse = strdup(cfg.terminal);
+          } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
+            free(cmd_to_parse);
+            cmd_to_parse = strdup(cfg.menu);
+          }
+          int argc = 0;
+          char *tmp = strdup(cmd_to_parse);
+          char *t = strtok(tmp, " ");
+          while (t) { argc++; t = strtok(NULL, " "); }
+          free(tmp);
+          if (argc == 0) {
+            /* e.g. "spawn   " (whitespace only) — argv would be empty. */
+            fprintf(stderr,
+                    "Zurin: gesture '%s': spawn requires a command (ignored)\n",
+                    keystr);
+            g->func = NULL;
+          } else {
+            char **argv = calloc(argc + 2, sizeof(char *));
+            if (!argv) {
+              fprintf(stderr, "Zurin: out of memory parsing [gestures]\n");
+              g->func = NULL;
+            } else {
+              int ac = 0;
+              char *p = strtok(cmd_to_parse, " ");
+              while (p) { argv[ac++] = strdup(p); p = strtok(NULL, " "); }
+              g->arg.v = (const void *)argv;
+            }
+          }
           free(cmd_to_parse);
-          cmd_to_parse = strdup(cfg.terminal);
-        } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
-          free(cmd_to_parse);
-          cmd_to_parse = strdup(cfg.menu);
         }
-        int argc = 0;
-        char *tmp = strdup(cmd_to_parse);
-        char *t = strtok(tmp, " ");
-        while (t) { argc++; t = strtok(NULL, " "); }
-        free(tmp);
-        char **argv = calloc(argc + 2, sizeof(char *));
-        int ac = 0;
-        char *p = strtok(cmd_to_parse, " ");
-        while (p) { argv[ac++] = strdup(p); p = strtok(NULL, " "); }
-        g->arg.v = (const void *)argv;
-        free(cmd_to_parse);
       } else if ((strcmp(cmd, "workspace") == 0 || strcmp(cmd, "view") == 0) && argstr) {
         int ws = atoi(argstr);
         if (ws >= 1 && ws <= 10) g->arg.ui = 1 << (ws - 1);
@@ -964,28 +1293,37 @@ static void parse_gestures(toml_table_t *conf) {
     added++;
   }
 
-  if (old_gestures_data && old_count > 0) {
-    memcpy(&new_gestures[added], old_gestures_data, old_count * sizeof(Gesture));
+  /* Defaults trail the TOML gestures so TOML entries win. */
+  if (default_gestures_count > 0)
+    memcpy(new_gestures + added, default_gestures,
+           default_gestures_count * sizeof(Gesture));
+
+  if (config_has_loaded && cfg.gestures && cfg.gestures != default_gestures) {
+    free_gestures_toml(cfg.gestures, cfg.gestures_count);
+    free(cfg.gestures);
   }
-  if (config_has_loaded && old_gestures_data)
-    free(old_gestures_data);
 
   cfg.gestures = new_gestures;
-  cfg.gestures_count = added + old_count;
+  cfg.gestures_count = added + default_gestures_count;
 }
 
 static void parse_rules(toml_table_t *conf) {
   toml_table_t *rules = toml_table_in(conf, "rules");
-  if (!rules) return;
+  if (!rules || toml_table_ntab(rules) <= 0) {
+    reset_rules();
+    return;
+  }
 
   int count = toml_table_ntab(rules);
-  if (count <= 0) return;
 
-  int old_count = cfg.rules_count;
-  int new_count = old_count + count;
+  Rule *new_rules = calloc(default_rules_count + count, sizeof(Rule));
+  if (!new_rules) {
+    fprintf(stderr, "Zurin: out of memory parsing [rules]\n");
+    return;
+  }
 
-  Rule *new_rules = calloc(new_count, sizeof(Rule));
-
+  /* applyrules() stops at the first match: TOML rules come BEFORE the
+   * defaults so they can override them. */
   int added = 0;
   for (int i = 0;; i++) {
     const char *key = toml_key_in(rules, i);
@@ -1007,7 +1345,16 @@ static void parse_rules(toml_table_t *conf) {
     if (floating.ok) r->isfloating = floating.u.b;
 
     toml_datum_t tags_val = toml_int_in(rule, "tags");
-    if (tags_val.ok) r->tags = 1u << ((int)tags_val.u.i - 1);
+    if (tags_val.ok) {
+      int64_t tags = tags_val.u.i;
+      if (tags >= 1 && tags <= TAGCOUNT) {
+        r->tags = 1u << (tags - 1);
+      } else {
+        fprintf(stderr,
+                "Zurin: rule '%s': invalid tags value %ld (ignored)\n", key,
+                (long)tags);
+      }
+    }
 
     toml_datum_t mon_idx = toml_int_in(rule, "monitor");
     if (mon_idx.ok) r->monitor = (int)mon_idx.u.i;
@@ -1015,14 +1362,17 @@ static void parse_rules(toml_table_t *conf) {
     added++;
   }
 
-  if (old_count > 0) {
-    memcpy(&new_rules[added], cfg.rules, old_count * sizeof(Rule));
+  /* Defaults trail the TOML rules so TOML entries win. */
+  if (default_rules_count > 0)
+    memcpy(new_rules + added, default_rules, default_rules_count * sizeof(Rule));
+
+  if (config_has_loaded && cfg.rules && cfg.rules != default_rules) {
+    free_rules_toml(cfg.rules, cfg.rules_count);
+    free(cfg.rules);
   }
-  if (config_has_loaded && cfg.rules)
-    free((void *)cfg.rules);
 
   cfg.rules = new_rules;
-  cfg.rules_count = added + old_count;
+  cfg.rules_count = added + default_rules_count;
 }
 
 void config_apply_env(void) {
@@ -1109,39 +1459,37 @@ void config_cleanup(void) {
   free(cfg.config_path);
   free(cfg.terminal);
   free(cfg.menu);
-  free(cfg.keyboard.layout);
-  free(cfg.keyboard.variant);
-  free(cfg.keyboard.options);
 
-  for (size_t i = 0; i < cfg.env_count; i++) {
-    free(cfg.env_keys[i]);
-    free(cfg.env_values[i]);
-  }
-  free(cfg.env_keys);
-  free(cfg.env_values);
-
-  for (size_t i = 0; i < cfg.autostart_count; i++) {
-    free(cfg.autostart[i].command);
-  }
-  free(cfg.autostart);
-
-  for (size_t i = 0; i < cfg.apps_count; i++) {
-    free(cfg.apps[i].name);
-    free(cfg.apps[i].command);
-  }
-  free(cfg.apps);
-
-  for (size_t i = 0; i < cfg.monitor_count; i++) {
-    free(cfg.monitors[i].name);
-  }
-  free(cfg.monitors);
-
-  free(cfg.appearance.wallpaper_path);
-  free(cfg.keys);
-  free(cfg.buttons);
-  free(cfg.gestures);
   if (config_has_loaded) {
-    free((void *)cfg.rules);
+    for (size_t i = 0; i < cfg.env_count; i++) {
+      free(cfg.env_keys[i]);
+      free(cfg.env_values[i]);
+    }
+    free(cfg.env_keys);
+    free(cfg.env_values);
+
+    for (size_t i = 0; i < cfg.autostart_count; i++) {
+      free(cfg.autostart[i].command);
+    }
+    free(cfg.autostart);
+
+    for (size_t i = 0; i < cfg.apps_count; i++) {
+      free(cfg.apps[i].name);
+      free(cfg.apps[i].command);
+    }
+    free(cfg.apps);
+
+    for (size_t i = 0; i < cfg.monitor_count; i++) {
+      free(cfg.monitors[i].name);
+    }
+    free(cfg.monitors);
+
+    free(cfg.appearance.wallpaper_path);
+    free(cfg.keyboard.layout);
+    free(cfg.keyboard.variant);
+    free(cfg.keyboard.options);
+
+    free_toml_binds();
   }
 
   memset(&cfg, 0, sizeof(cfg));

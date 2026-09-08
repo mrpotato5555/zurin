@@ -24,17 +24,29 @@ void quit(const Arg *arg) { wl_display_terminate(dpy); }
 
 static int config_watch_fd = -1;
 static struct wl_event_source *config_watch_source = NULL;
+static struct wl_event_source *config_reload_timer = NULL;
+
+/** Debounced reload: fires 200ms after the last config filesystem event. */
+static int handle_config_reload(void *data) {
+  config_reload();
+  config_reapply_all();
+  printstatus();
+
+  return 0;
+}
 
 static int handle_config_modify(int fd, uint32_t mask, void *data) {
   if (!(mask & WL_EVENT_READABLE))
     return 0;
 
+  /* Drain the inotify queue; the event contents are irrelevant. */
   char buf[4096];
-  (void)read(fd, buf, sizeof(buf));
+  while (read(fd, buf, sizeof(buf)) > 0)
+    ;
 
-  config_reload();
-  config_reapply_all();
-  printstatus();
+  /* Coalesce bursts (atomic saves fire several events) into a single reload. */
+  if (config_reload_timer)
+    wl_event_source_timer_update(config_reload_timer, 200);
 
   return 0;
 }
@@ -85,6 +97,10 @@ static struct wl_listener xwayland_ready = {.notify = xwaylandready};
 #endif
 
 void cleanup(void) {
+  if (config_reload_timer) {
+    wl_event_source_remove(config_reload_timer);
+    config_reload_timer = NULL;
+  }
   if (config_watch_source) {
     wl_event_source_remove(config_watch_source);
     config_watch_source = NULL;
@@ -221,13 +237,34 @@ void run(char *startup_cmd) {
   config_run_autostart();
 
   if (cfg.config_path) {
-    config_watch_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
-    if (config_watch_fd >= 0) {
-      inotify_add_watch(config_watch_fd, cfg.config_path, IN_MODIFY);
-      config_watch_source = wl_event_loop_add_fd(event_loop, config_watch_fd,
-                                                  WL_EVENT_READABLE,
-                                                  handle_config_modify, NULL);
+    /* Watch the config's directory instead of the file so atomic saves
+     * (vim/VSCode rename the file into place) are still detected. */
+    char *dir = strdup(cfg.config_path);
+    if (dir) {
+      char *slash = strrchr(dir, '/');
+      if (slash) {
+        if (slash == dir)
+          strcpy(dir, ".");
+        else
+          *slash = '\0';
+      } else {
+        strcpy(dir, ".");
+      }
+
+      config_watch_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+      if (config_watch_fd >= 0) {
+        if (inotify_add_watch(config_watch_fd, dir,
+                              IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE) >= 0) {
+          config_watch_source =
+              wl_event_loop_add_fd(event_loop, config_watch_fd,
+                                   WL_EVENT_READABLE, handle_config_modify,
+                                   NULL);
+          config_reload_timer =
+              wl_event_loop_add_timer(event_loop, handle_config_reload, NULL);
+        }
+      }
     }
+    free(dir);
   }
 
   printstatus();
@@ -430,7 +467,8 @@ int main(int argc, char *argv[]) {
 
   if (!getenv("XDG_RUNTIME_DIR"))
     die("XDG_RUNTIME_DIR must be set");
-  config_load("config.toml");
+  /* NULL path: resolve via XDG_CONFIG_HOME → ~/.config → ./config.toml */
+  config_load(NULL);
   setup();
   run(startup_cmd);
   cleanup();
