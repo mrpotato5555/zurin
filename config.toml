@@ -4,16 +4,24 @@
 
 [apps]
 terminal = "kitty --single-instance"
+browser = "firefox-esr"
+mail = "thunderbird"
+
+
+# Must be a dmenu-compatible picker: reads the options from stdin and prints
+# the selection to stdout. Used by the portal screen-sharing consent menu.
+# Examples: "fuzzel --dmenu", "wmenu", "zmenu -d"
 menu = "zmenu"
 
 [autostart]
 # Commands to run on startup (array format)
 # Example: ["waybar", "nm-applet"]
+autostart = ["zbar"]
 
 [monitors]
 # Monitor configuration
 # Format: name = { width, height, refresh_rate, scale, x, y }
-eDP-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 0.8, x = 0, y = 1080 }
+eDP-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 0.9, x = 0, y = 1080 }
 HDMI-A-1 = { width = 1920, height = 1080, refresh_rate = 60, scale = 1.0, x = 0, y = 0 }
 
 [settings.appearance]
@@ -23,6 +31,7 @@ border_width = 2
 active_border_color = "0x005577ff"
 inactive_border_color = "0x444444ff"
 wallpaper = "~/.config/wallpaper.jpg"
+# 0 = fill (stretch), 1 = fit (contain), 2 = tile, 3 = center
 wallpaper_mode = 0
 
 [settings.keyboard]
@@ -34,12 +43,14 @@ repeat_delay = 600
 [keybinds]
 # Format: "Modifier+Key" = "action [args]"
 # Modifiers: Super, Shift, Ctrl, Alt
-# Actions: spawn, kill, toggle_floating, fullscreen, quit, workspace, move_to_workspace
+# Actions: spawn, kill, toggle_floating, fullscreen, quit, workspace,
+#          move_to_workspace, screenshot (region|window|output), chvt, setlayout
 
 "Super+Q" = "spawn menu"
 "Super+Tab" = "kill"
 "Super+O" = "toggle_floating"
 "Super+P" = "fullscreen"
+"Super+I" = "screenshot region"
 "Super+Shift+M" = "quit"
 
 # Workspace switching (1-10)
@@ -83,6 +94,6 @@ repeat_delay = 600
 # Format: "type:fingers:direction" = "action"
 # Types: swipe, pinch
 # Directions: up, down, left, right (swipe), in, out (pinch)
-# Actions: workspace N, toggle_floating, fullscreen, kill
+# Actions: workspace N, toggle_floating, fullscreen, kill, screenshot
 "swipe:3:left" = "workspace 1"
 "swipe:3:right" = "workspace 2"
