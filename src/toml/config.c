@@ -640,6 +640,12 @@ static void parse_apps(toml_table_t *conf) {
 
 static void parse_autostart(toml_table_t *conf) {
   toml_array_t *autostart = toml_array_in(conf, "autostart");
+  if (!autostart) {
+    /* Formato documentado: [autostart]\nautostart = [...] */
+    toml_table_t *t = toml_table_in(conf, "autostart");
+    if (t)
+      autostart = toml_array_in(t, "autostart");
+  }
 
   AutostartCmd *new_autostart = NULL;
   size_t n = 0;

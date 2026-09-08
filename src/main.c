@@ -167,10 +167,15 @@ void cleanuplisteners(void) {
   wl_list_remove(&request_start_drag.link);
   wl_list_remove(&start_drag.link);
   wl_list_remove(&new_session_lock.link);
-  wl_list_remove(&session_active.link);
+  if (session) /* listener só adicionado quando existe seat session */
+    wl_list_remove(&session_active.link);
 #ifdef XWAYLAND
-  wl_list_remove(&new_xwayland_surface.link);
-  wl_list_remove(&xwayland_ready.link);
+  /* wlr_xwayland_create() pode ter falhado no arranque (ex.: sem Xwayland):
+   * os listeners nunca foram adicionados e os links continuam {NULL,NULL}. */
+  if (xwayland) {
+    wl_list_remove(&new_xwayland_surface.link);
+    wl_list_remove(&xwayland_ready.link);
+  }
 #endif
 }
 
