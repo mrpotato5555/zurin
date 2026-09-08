@@ -10,6 +10,7 @@
  */
 
 #include "zurin.h"
+#include "screenshot.h"
 
 /** Handle mouse scroll wheel events */
 void axisnotify(struct wl_listener *listener, void *data) {
@@ -39,6 +40,13 @@ void buttonpress(struct wl_listener *listener, void *data) {
     if (locked)
       break;
 
+    if (screenshot_pick_active()) {
+      /* Modal selection: button events are consumed, not forwarded to
+       * clients (a forwarded press would click whatever is underneath). */
+      screenshot_button_press(event->time_msec);
+      return;
+    }
+
     if (portal_pick_active()) {
       xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
       portal_pick_click(c);
@@ -60,6 +68,15 @@ void buttonpress(struct wl_listener *listener, void *data) {
     }
     break;
   case WL_POINTER_BUTTON_STATE_RELEASED:
+
+    if (screenshot_pick_active()) {
+      /* Same as press: consume, and drop the CurPressed state the press
+       * set (no button remains held once the selection is over). */
+      screenshot_button_release(event->time_msec);
+      if (!screenshot_pick_active())
+        cursor_mode = CurNormal;
+      return;
+    }
 
     if (!locked && cursor_mode != CurNormal && cursor_mode != CurPressed) {
       wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
@@ -459,6 +476,15 @@ void keypress(struct wl_listener *listener, void *data) {
     }
   }
 
+  if (screenshot_pick_active() && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+    for (i = 0; i < nsyms; i++) {
+      if (syms[i] == XKB_KEY_Escape) {
+        screenshot_cancel();
+        return;
+      }
+    }
+  }
+
   if (!locked && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 
     for (i = 0; i < nsyms; i++)
@@ -580,6 +606,9 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
       selmon = xytomon(cursor->x, cursor->y);
   }
 
+  /* After wlr_cursor_move so the selection rect tracks the fresh position. */
+  screenshot_motion(cursor->x, cursor->y);
+
   wlr_scene_node_set_position(&drag_icon->node, (int)round(cursor->x),
                               (int)round(cursor->y));
 
@@ -616,7 +645,8 @@ void motionnotify(uint32_t time, struct wlr_input_device *device, double dx,
   }
 
   if (!surface && !seat->drag)
-    wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+    wlr_cursor_set_xcursor(cursor, cursor_mgr,
+                           screenshot_pick_active() ? "crosshair" : "default");
 
   pointerfocus(c, surface, sx, sy, time);
 }
@@ -635,6 +665,9 @@ void setcursor(struct wl_listener *listener, void *data) {
 
   struct wlr_seat_pointer_request_set_cursor_event *event = data;
 
+  if (screenshot_pick_active())
+    return; /* keep the crosshair during a region selection */
+
   if (cursor_mode != CurNormal && cursor_mode != CurPressed)
     return;
 
@@ -646,6 +679,9 @@ void setcursor(struct wl_listener *listener, void *data) {
 /** Handle cursor shape manager set_shape request */
 void setcursorshape(struct wl_listener *listener, void *data) {
   struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+  if (screenshot_pick_active())
+    return; /* keep the crosshair during a region selection */
+
   if (cursor_mode != CurNormal && cursor_mode != CurPressed)
     return;
 

@@ -102,6 +102,7 @@ add_custom_target(protocols ALL DEPENDS ${PROTOCOL_HEADERS})
 set(SOURCES
     src/main.c
     src/input.c
+    src/screenshot.c
     src/monitor.c
     src/layers.c
     src/window.c

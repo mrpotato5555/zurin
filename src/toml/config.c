@@ -1,6 +1,7 @@
 #include "toml.h"
 #include "zurin.h"
 #include "ipc.h"
+#include "screenshot.h"
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,6 +147,8 @@ static void setup_defaults(void) {
   static Key keys[] = {
       {MODKEY, XKB_KEY_q, spawn, {.v = termcmd}},
       {MODKEY, XKB_KEY_p, spawn, {.v = menucmd}},
+      {MODKEY | WLR_MODIFIER_SHIFT, XKB_KEY_s, screenshot_take,
+       {.i = SCREENSHOT_REGION}},
       {MODKEY, XKB_KEY_j, focusstack, {.i = +1}},
       {MODKEY, XKB_KEY_k, focusstack, {.i = -1}},
       {MODKEY, XKB_KEY_Return, zoom, {0}},
@@ -894,6 +897,8 @@ static void (*get_action_func(const char *name))(const Arg *arg) {
     return chvt;
   if (strcmp(name, "setlayout") == 0)
     return setlayout;
+  if (strcmp(name, "screenshot") == 0)
+    return screenshot_take;
   return NULL;
 }
 
@@ -1025,6 +1030,20 @@ static void parse_keybinds(toml_table_t *conf) {
           k->arg.ui = 1 << (ws - 1);
       } else if (strcmp(cmd, "chvt") == 0 && argstr) {
         k->arg.ui = atoi(argstr);
+      } else if (strcmp(cmd, "screenshot") == 0) {
+        if (argstr && strcmp(argstr, "window") == 0) {
+          k->arg.i = SCREENSHOT_WINDOW;
+        } else if (argstr && strcmp(argstr, "output") == 0) {
+          k->arg.i = SCREENSHOT_OUTPUT;
+        } else if (argstr && strcmp(argstr, "region") == 0) {
+          k->arg.i = SCREENSHOT_REGION;
+        } else {
+          fprintf(stderr,
+                  "Zurin: keybind '%s': screenshot requires region|window|"
+                  "output (ignored)\n",
+                  keystr);
+          k->func = NULL;
+        }
       } else if (argstr) {
         k->arg.ui = atoi(argstr);
       }
