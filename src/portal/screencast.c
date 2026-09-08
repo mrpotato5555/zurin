@@ -71,11 +71,16 @@ int init_screencast(PortalManager *pm, struct wl_event_loop *loop) {
                            &registry_events, pm);
 
   int fd = pw_loop_get_fd(pm->pw_loop);
-
-  if (fd >= 0) {
-    wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, pw_loop_handler, pm);
-  } else {
+  if (fd < 0) {
     fprintf(stderr, "Portal: Failed to get pw_loop fd\n");
+    return -1;
+  }
+
+  pm->pw_src =
+      wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, pw_loop_handler, pm);
+  if (!pm->pw_src) {
+    fprintf(stderr, "Portal: Failed to register pw_loop event source\n");
+    return -1;
   }
 
   return 0;
@@ -103,6 +108,7 @@ static void on_stream_state_changed(void *data, enum pw_stream_state old,
                                  "Stream error");
       sd_bus_message_unref(session->start_msg);
       session->start_msg = NULL;
+      portal_bus_update();
     }
   }
 }
@@ -110,12 +116,6 @@ static void on_stream_state_changed(void *data, enum pw_stream_state old,
 static void on_stream_param_changed(void *data, uint32_t id,
                                     const struct spa_pod *param) {
   struct Session *session = data;
-
-  FILE *f = fopen("/tmp/zurin-portal.log", "a");
-  if (f) {
-    fprintf(f, "Session %s: Stream param changed: %d\n", session->id, id);
-    fclose(f);
-  }
 
   if (param == NULL || id != SPA_PARAM_Format)
     return;
@@ -132,13 +132,6 @@ static void on_stream_param_changed(void *data, uint32_t id,
 
   session->stride = session->width * 4;
 
-  FILE *f2 = fopen("/tmp/zurin-portal.log", "a");
-  if (f2) {
-    fprintf(f2, "Session %s: Format negotiated: %dx%d (stride: %d)\n",
-            session->id, session->width, session->height, session->stride);
-    fclose(f2);
-  }
-
   if (id == SPA_PARAM_Format) {
     uint8_t buffer[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
@@ -146,7 +139,7 @@ static void on_stream_param_changed(void *data, uint32_t id,
 
     params[0] = spa_pod_builder_add_object(
         &b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(8, 2, 64),
+        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(8, 2, 8),
         SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1), SPA_PARAM_BUFFERS_size,
         SPA_POD_Int(session->stride * session->height),
         SPA_PARAM_BUFFERS_stride, SPA_POD_Int(session->stride),
@@ -160,6 +153,15 @@ static void on_stream_add_buffer(void *data, struct pw_buffer *buffer) {
   struct Session *session = data;
   struct spa_buffer *buf = buffer->buffer;
   struct spa_data *d = buf->datas;
+
+  /* Mark the buffer unarmed up front: on a mid-way failure the remove
+   * callback must not munmap/close stale or zeroed descriptors. */
+  d[0].type = SPA_DATA_MemFd;
+  d[0].flags = SPA_DATA_FLAG_READWRITE;
+  d[0].fd = -1;
+  d[0].mapoffset = 0;
+  d[0].maxsize = 0;
+  d[0].data = NULL;
 
   uint32_t size = session->stride * session->height;
 
@@ -182,17 +184,7 @@ static void on_stream_add_buffer(void *data, struct pw_buffer *buffer) {
     return;
   }
 
-  FILE *f = fopen("/tmp/zurin-portal.log", "a");
-  if (f) {
-    fprintf(f, "Session %s: Allocated buffer fd=%d size=%u map=%p\n",
-            session->id, fd, size, map);
-    fclose(f);
-  }
-
-  d[0].type = SPA_DATA_MemFd;
-  d[0].flags = SPA_DATA_FLAG_READWRITE;
   d[0].fd = fd;
-  d[0].mapoffset = 0;
   d[0].maxsize = size;
   d[0].data = map;
 }
@@ -248,7 +240,7 @@ static int build_stream_params(struct Session *s, struct stream_params *sp,
 
   sp->params[2] = spa_pod_builder_add_object(
       &sp->b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-      SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(8, 2, 64),
+      SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(8, 2, 8),
       SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1), SPA_PARAM_BUFFERS_size,
       SPA_POD_Int(s->stride * height), SPA_PARAM_BUFFERS_stride,
       SPA_POD_Int(s->stride), SPA_PARAM_BUFFERS_dataType,
@@ -295,15 +287,49 @@ static void on_window_destroy(struct wl_listener *listener, void *data) {
   portal_consent_abort(session);
 }
 
-/** Captured output destroyed: always detach the listeners (a later
+/** Capture output destroyed: always detach the listeners (a later
  * wl_list_remove on the freed output would corrupt memory); end the
  * session when the output itself was the capture source. */
+
+/** Re-point the session's commit/destroy listeners at the given output
+ *  (removes any previously armed ones first; no double add). */
+static void on_output_commit(struct wl_listener *listener, void *data);
+static void on_output_destroy(struct wl_listener *listener, void *data);
+
+static void session_watch_output(struct Session *s, struct wlr_output *output) {
+  if (!wl_list_empty(&s->output_commit.link)) {
+    wl_list_remove(&s->output_commit.link);
+    wl_list_init(&s->output_commit.link);
+  }
+  if (!wl_list_empty(&s->output_destroy.link)) {
+    wl_list_remove(&s->output_destroy.link);
+    wl_list_init(&s->output_destroy.link);
+  }
+  s->output = output;
+  s->output_commit.notify = on_output_commit;
+  wl_signal_add(&output->events.commit, &s->output_commit);
+  s->output_destroy.notify = on_output_destroy;
+  wl_signal_add(&output->events.destroy, &s->output_destroy);
+}
 static void on_output_destroy(struct wl_listener *listener, void *data) {
   struct Session *session = wl_container_of(listener, session, output_destroy);
   (void)data;
 
   fprintf(stderr, "Portal: Captured output destroyed, session %s\n",
           session->id);
+
+  /* A window capture is not tied to one output: if the window still lives
+   * on another monitor, follow it there instead of freezing (the commit
+   * listener was on the destroyed output and nothing else would re-arm
+   * it). Otherwise just detach the listeners. */
+  Client *w = NULL;
+  if (session->source == SOURCE_WINDOW && session->window) {
+    w = session->window;
+    if (w->mon && w->mon->wlr_output && w->mon->wlr_output != session->output) {
+      session_watch_output(session, w->mon->wlr_output);
+      return;
+    }
+  }
 
   if (!wl_list_empty(&session->output_commit.link)) {
     wl_list_remove(&session->output_commit.link);
@@ -373,6 +399,14 @@ static void on_output_commit(struct wl_listener *listener, void *data) {
     Client *w = session->window;
     if (!w->mon || !w->mon->wlr_output)
       return; /* window not on any monitor: nothing sensible to crop */
+
+    /* The window moved to another monitor: follow it, otherwise the commit
+     * listener stays on the old output and the frames freeze. */
+    if (w->mon->wlr_output != session->output) {
+      session_watch_output(session, w->mon->wlr_output);
+      return; /* first frame arrives on the new output's next commit */
+    }
+
     double scale = w->mon->wlr_output->scale;
     struct wlr_box g = w->geom;
     uint32_t ww = (uint32_t)lround(g.width * scale);
@@ -565,17 +599,8 @@ int start_screencast(struct Session *session) {
     return -1;
   }
 
-  if (session->output) {
-    if (!wl_list_empty(&session->output_commit.link))
-      wl_list_remove(&session->output_commit.link);
-    session->output_commit.notify = on_output_commit;
-    wl_signal_add(&session->output->events.commit, &session->output_commit);
-
-    if (!wl_list_empty(&session->output_destroy.link))
-      wl_list_remove(&session->output_destroy.link);
-    session->output_destroy.notify = on_output_destroy;
-    wl_signal_add(&session->output->events.destroy, &session->output_destroy);
-  }
+  if (session->output)
+    session_watch_output(session, session->output);
 
   if (session->source == SOURCE_WINDOW && session->window) {
     if (!wl_list_empty(&session->window_destroy.link))

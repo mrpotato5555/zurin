@@ -16,9 +16,11 @@ typedef struct {
   struct wl_event_loop *loop;
 
   sd_bus *bus;
+  sd_bus_slot *vtable_slot;
   struct pw_loop *pw_loop;
   struct pw_context *pw_context;
   struct pw_core *pw_core;
+  struct wl_event_source *pw_src; /**< wl event source on the pw_loop fd */
   struct spa_hook pw_registry_listener;
 
   bool running;
@@ -41,7 +43,6 @@ enum SessionSource { SOURCE_NONE, SOURCE_OUTPUT, SOURCE_WINDOW };
 struct Session {
   struct wl_list link;
   char *id;
-  char *handle_token;
   char *app_id;
   enum SessionState state;
   enum SessionSource source;
@@ -67,7 +68,6 @@ struct Session {
   struct wl_listener output_commit;
   struct wl_listener output_destroy;
   struct wl_listener window_destroy;
-  struct spa_source *timer;
 
   int consent_pid;
   int consent_fd;
@@ -88,10 +88,18 @@ int portal_init(struct wl_display *display, struct wlr_backend *backend,
 void portal_destroy(void);
 
 void reply_session_start(struct Session *s);
+/** Re-arm the bus event source after queuing a reply outside the bus
+ *  handler (keeps WRITABLE polled when the outgoing queue is full). */
+void portal_bus_update(void);
 
 int init_dbus_interfaces(PortalManager *pm);
 int init_screencast(PortalManager *pm, struct wl_event_loop *loop);
 int start_screencast(struct Session *session);
+
+/** Destroy a session completely: detach listeners, stop the stream, answer
+ *  pending Start/SelectSources requests with an error, unregister the D-Bus
+ *  object and release all session memory. */
+void session_free(struct Session *s);
 
 /** Track destruction of the picked window (call right after a pick). */
 void portal_watch_window(struct Session *s, void *window);

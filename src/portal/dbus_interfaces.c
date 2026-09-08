@@ -399,6 +399,7 @@ static void reply_select_success(struct Session *s) {
 cleanup:
   sd_bus_message_unref(s->select_msg);
   s->select_msg = NULL;
+  portal_bus_update();
 }
 
 /** Deny the pending SelectSources (permission denied). */
@@ -414,6 +415,7 @@ static void consent_deny(struct Session *s) {
     s->select_msg = NULL;
   }
   menu_cleanup(s);
+  portal_bus_update();
 }
 
 /** Abort any active consent flow, answering the pending SelectSources with
@@ -430,6 +432,7 @@ void portal_consent_abort(struct Session *s) {
   }
 
   menu_cleanup(s);
+  portal_bus_update();
 }
 
 /** Consent menu result: "Allow ..." proceeds, anything else denies. */
@@ -605,29 +608,20 @@ static void signal_listener_remove(struct wl_listener *l) {
   wl_list_init(&l->link);
 }
 
-static int method_session_close(sd_bus_message *m, void *userdata,
-                                sd_bus_error *ret_error) {
-  struct Session *s = userdata;
-  fprintf(stderr, "Portal: Session Close: %s\n", s->id);
-
-  s->state = SESSION_CLOSED;
-
+/** Destroy a session completely: detach listeners, stop the stream, answer
+ *  any pending requests with an error, unregister the D-Bus object and
+ *  release all session memory. */
+void session_free(struct Session *s) {
   if (pick_session == s)
     pick_session = NULL;
-
-  if (s->timer) {
-    pw_loop_destroy_source(s->pm->pw_loop, s->timer);
-    s->timer = NULL;
-  }
 
   if (!wl_list_empty(&s->output_commit.link))
     signal_listener_remove(&s->output_commit);
   if (!wl_list_empty(&s->output_destroy.link))
     signal_listener_remove(&s->output_destroy);
-  s->output = NULL;
-
   if (!wl_list_empty(&s->window_destroy.link))
     signal_listener_remove(&s->window_destroy);
+  s->output = NULL;
   s->window = NULL;
 
   if (s->stream) {
@@ -635,6 +629,7 @@ static int method_session_close(sd_bus_message *m, void *userdata,
     s->stream = NULL;
   }
 
+  /* Never leave a pending Start request unanswered. */
   if (s->start_msg) {
     sd_bus_reply_method_errorf(s->start_msg, SD_BUS_ERROR_FAILED,
                                "Session closed");
@@ -642,16 +637,39 @@ static int method_session_close(sd_bus_message *m, void *userdata,
     s->start_msg = NULL;
   }
 
+  /* Kills any running consent/menu/pick flow and answers the pending
+   * SelectSources with an error (also frees menu_buf). */
   portal_consent_abort(s);
 
-  /* Fields allocated by this commit (struct itself is freed on teardown). */
-  free(s->app_id);
-  s->app_id = NULL;
+  if (s->session_slot) {
+    sd_bus_slot_unref(s->session_slot);
+    s->session_slot = NULL;
+  }
 
+  wl_list_remove(&s->link);
+
+  free(s->id);
+  free(s->app_id);
+  free(s);
+}
+
+static int method_session_close(sd_bus_message *m, void *userdata,
+                                sd_bus_error *ret_error) {
+  struct Session *s = userdata;
+  fprintf(stderr, "Portal: Session Close: %s\n", s->id);
+
+  s->state = SESSION_CLOSED;
+  if (pick_session == s)
+    pick_session = NULL;
+
+  /* Emit the Closed signal and reply while s->id and the object are still
+   * alive; session_free then tears everything down and frees the session. */
   sd_bus_emit_signal(sd_bus_message_get_bus(m), s->id,
                      "org.freedesktop.impl.portal.Session", "Closed", "");
+  int ret = sd_bus_reply_method_return(m, "");
 
-  return sd_bus_reply_method_return(m, "");
+  session_free(s);
+  return ret;
 }
 
 static const sd_bus_vtable session_vtable[] = {
@@ -670,6 +688,7 @@ static int method_create_session(sd_bus_message *m, void *userdata,
   if (ret < 0)
     return ret;
   sd_bus_message_skip(m, "a{sv}");
+  (void)handle; /* request handle: consumed but not retained */
 
   const char *prefix = "/org/freedesktop/portal/desktop/session/";
   if (!session_handle ||
@@ -684,6 +703,15 @@ static int method_create_session(sd_bus_message *m, void *userdata,
                               "Session already exists");
   }
 
+  /* Cap the number of live sessions (each holds PipeWire buffers, menus and
+   * consent state): anti-DoS. */
+  int nsessions = 0;
+  wl_list_for_each(iter, &pm->sessions, link)
+    nsessions++;
+  if (nsessions >= 32)
+    return sd_bus_error_set(ret_error, SD_BUS_ERROR_LIMITS_EXCEEDED,
+                            "Too many sessions");
+
   fprintf(stderr, "Portal: CreateSession: %s (app: %s)\n", session_handle,
           app_id);
 
@@ -692,11 +720,9 @@ static int method_create_session(sd_bus_message *m, void *userdata,
     return -ENOMEM;
 
   s->id = strdup(session_handle);
-  s->handle_token = strdup(handle);
   s->app_id = app_id ? strdup(app_id) : NULL;
-  if (!s->id || !s->handle_token || (app_id && !s->app_id)) {
+  if (!s->id || (app_id && !s->app_id)) {
     free(s->id);
-    free(s->handle_token);
     free(s->app_id);
     free(s);
     return -ENOMEM;
@@ -722,7 +748,6 @@ static int method_create_session(sd_bus_message *m, void *userdata,
     if (s->session_slot)
       sd_bus_slot_unref(s->session_slot);
     free(s->id);
-    free(s->handle_token);
     free(s->app_id);
     free(s);
     return ret;
@@ -862,6 +887,7 @@ void reply_session_start(struct Session *s) {
 cleanup:
   sd_bus_message_unref(s->start_msg);
   s->start_msg = NULL;
+  portal_bus_update();
 }
 
 static int method_start(sd_bus_message *m, void *userdata,
@@ -901,6 +927,29 @@ static int method_start(sd_bus_message *m, void *userdata,
   if (s->source == SOURCE_NONE)
     return sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED,
                             "No source selected");
+
+  /* A Start arriving while the SelectSources reply is still pending (persist
+   * menu) would race the selection flow: refuse until it completes. */
+  if (s->select_msg)
+    return sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED,
+                            "Selection in progress");
+
+  /* Belt-and-suspenders for a window destroyed between the pick and here:
+   * the destroy listener is armed at pick time, but validate the pointer is
+   * still a live client instead of dereferencing a dangling one. */
+  if (s->source == SOURCE_WINDOW) {
+    Client *iter;
+    int alive = 0;
+    wl_list_for_each(iter, &clients, link) {
+      if (iter == s->window) {
+        alive = 1;
+        break;
+      }
+    }
+    if (!alive)
+      return sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED,
+                              "Window no longer exists");
+  }
 
   if (locked)
     return sd_bus_error_set(ret_error, SD_BUS_ERROR_FAILED, "Screen locked");
@@ -984,9 +1033,24 @@ static int method_open_pipewire_remote(sd_bus_message *m, void *userdata,
   if (flags >= 0)
     fcntl(fd, F_SETFL, flags & ~(long)O_NONBLOCK);
 
-  int r = sd_bus_reply_method_return(m, "h", fd);
+  /* Build the reply before closing the fd: appending "h" duplicates it into
+   * the message, the caller keeps ownership of this one. */
+  sd_bus_message *reply = NULL;
+  int r = sd_bus_message_new_method_return(m, &reply);
+  if (r < 0) {
+    close(fd);
+    return r;
+  }
+  r = sd_bus_message_append(reply, "h", fd);
+  if (r < 0) {
+    sd_bus_message_unref(reply);
+    close(fd);
+    return r;
+  }
   close(fd);
-  return r;
+  r = sd_bus_send(sd_bus_message_get_bus(m), reply, NULL);
+  sd_bus_message_unref(reply);
+  return r < 0 ? r : 1;
 }
 
 static const sd_bus_vtable screencast_vtable[] = {
@@ -1004,7 +1068,7 @@ static const sd_bus_vtable screencast_vtable[] = {
 int init_dbus_interfaces(PortalManager *pm) {
   int ret;
   ret = sd_bus_add_object_vtable(
-      pm->bus, NULL, "/org/freedesktop/portal/desktop",
+      pm->bus, &pm->vtable_slot, "/org/freedesktop/portal/desktop",
       "org.freedesktop.impl.portal.ScreenCast", screencast_vtable, pm);
   if (ret < 0) {
     fprintf(stderr, "Portal: Failed to register ScreenCast vtable: %s\n",

@@ -95,6 +95,7 @@ void cleanup(void) {
   }
 
   ipc_cleanup();
+  portal_destroy();
   cleanuplisteners();
 #ifdef XWAYLAND
   wlr_xwayland_destroy(xwayland);
