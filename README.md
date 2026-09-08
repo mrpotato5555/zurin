@@ -123,7 +123,7 @@ The screenshot actions can be bound to any keybind via the `[keybinds]` table:
 "Super+Shift+O" = "screenshot output"   # focused output
 ```
 
-`region` opens an interactive selection overlay (slurp style); the captured image is copied to the clipboard.
+`region` opens an interactive selection overlay (slurp style); the captured image is copied to the clipboard. `Super+Shift+S` is bound to `screenshot region` by default.
 
 ### Portal consent menu
 
