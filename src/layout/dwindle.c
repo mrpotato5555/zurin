@@ -294,6 +294,48 @@ void dwindle_resize_window(Client *c, int dx, int dy) {
   dwindle_recalculate(c->mon);
 }
 
+/**
+ * Resize the focused tiled window from its own perspective.
+ *
+ * dwindle_resize_window() moves the divider in the direction the cursor
+ * moves, so the second child grows when the delta is negative. Keyboard
+ * resize always wants "positive delta grows the focused window", hence the
+ * sign flip for the second child and the axis selection by split direction.
+ */
+void dwindle_resize_client(Client *c, int dx, int dy) {
+  if (!c)
+    return;
+  Node *node = c->dwindle_node;
+  if (!node || !node->parent)
+    return;
+  Node *parent = node->parent;
+  int sign = (parent->children[1] == node) ? -1 : 1;
+  if (parent->split_horizontal)
+    dwindle_resize_window(c, 0, dy * sign);
+  else
+    dwindle_resize_window(c, dx * sign, 0);
+}
+
+/**
+ * Exchange two clients inside the dwindle tree.
+ *
+ * Only the client pointers move: the tree topology and split ratios stay
+ * untouched, so each window simply takes the other's box on the next
+ * arrange. Callers must re-arrange afterwards.
+ */
+void dwindle_swap_clients(Client *a, Client *b) {
+  if (!a || !b || a == b)
+    return;
+  Node *na = a->dwindle_node;
+  Node *nb = b->dwindle_node;
+  if (!na || !nb || na == nb)
+    return;
+  na->client = b;
+  b->dwindle_node = na;
+  nb->client = a;
+  a->dwindle_node = nb;
+}
+
 /* ========================================================================== */
 /*                         LAYOUT INTERFACE                                   */
 /* ========================================================================== */

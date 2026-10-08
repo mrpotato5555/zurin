@@ -181,6 +181,12 @@ typedef union {
   const void *v; /**< Pointer (e.g., command argv array) */
 } Arg;
 
+/** Payload of the `resizeactive dx dy` action. */
+typedef struct {
+  int dx;
+  int dy;
+} ResizeArg;
+
 /** Forward declarations */
 typedef struct Monitor Monitor;
 typedef struct Layout Layout;
@@ -524,6 +530,10 @@ void dwindle_remove_window(Client *c);
 void dwindle_recalculate(Monitor *m);
 /** Resize a window within the dwindle tree */
 void dwindle_resize_window(Client *c, int dx, int dy);
+/** Resize the focused tiled window from its own perspective (keyboard) */
+void dwindle_resize_client(Client *c, int dx, int dy);
+/** Exchange two clients inside the dwindle tree (keeps tree topology) */
+void dwindle_swap_clients(Client *a, Client *b);
 /** Free all dwindle trees owned by a monitor */
 void dwindle_free_monitor(Monitor *m);
 /** Main dwindle arrangement function */
@@ -565,6 +575,12 @@ void action_free_arg(void (*func)(const Arg *), const Arg *arg);
 void spawn(const Arg *arg);
 /** Focus next/previous window in stack */
 void focusstack(const Arg *arg);
+/** Focus the nearest window (or output) in a direction */
+void focusdir(const Arg *arg);
+/** Swap the focused window with its neighbour in a direction */
+void swapwindow(const Arg *arg);
+/** Grow/shrink the focused window by dx/dy pixels (keyboard resize) */
+void resizeactive(const Arg *arg);
 /** Zoom/swap focused window to master */
 void zoom(const Arg *arg);
 /** Switch to a workspace/tag */

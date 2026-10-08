@@ -495,6 +495,142 @@ Client *focustop(Monitor *m) {
   return NULL;
 }
 
+/** True when two 1-D intervals share more than a point. */
+static int interval_overlap(int a0, int a1, int b0, int b1) {
+  return a0 < b1 && b0 < a1;
+}
+
+/**
+ * @brief Find the closest client on monitor m in the given direction.
+ *
+ * Geometrically based: a candidate must be on the requested side of the
+ * focused window (by center point) and overlap it on the orthogonal axis,
+ * so windows that are merely diagonal are ignored. The score penalizes
+ * orthogonal misalignment to prefer the "same row/column" neighbour.
+ */
+static Client *client_directional(Monitor *m, Client *from, int dir) {
+  if (!m || !from)
+    return NULL;
+
+  struct wlr_box f = from->geom;
+  int fx = f.x + f.width / 2;
+  int fy = f.y + f.height / 2;
+  Client *best = NULL;
+  long best_score = 0;
+
+  Client *c;
+  wl_list_for_each(c, &clients, link) {
+    if (c == from || !VISIBLEON(c, m) || c->isfullscreen)
+      continue;
+
+    struct wlr_box g = c->geom;
+    int cx = g.x + g.width / 2;
+    int cy = g.y + g.height / 2;
+    long score = 0;
+    int ok = 0;
+
+    switch (dir) {
+    case WLR_DIRECTION_LEFT:
+      ok = cx < fx && interval_overlap(f.y, f.y + f.height, g.y, g.y + g.height);
+      score = (fx - cx) + 2L * labs((long)fy - cy);
+      break;
+    case WLR_DIRECTION_RIGHT:
+      ok = cx > fx && interval_overlap(f.y, f.y + f.height, g.y, g.y + g.height);
+      score = (cx - fx) + 2L * labs((long)fy - cy);
+      break;
+    case WLR_DIRECTION_UP:
+      ok = cy < fy && interval_overlap(f.x, f.x + f.width, g.x, g.x + g.width);
+      score = (fy - cy) + 2L * labs((long)fx - cx);
+      break;
+    case WLR_DIRECTION_DOWN:
+      ok = cy > fy && interval_overlap(f.x, f.x + f.width, g.x, g.x + g.width);
+      score = (cy - fy) + 2L * labs((long)fx - cx);
+      break;
+    default:
+      return NULL;
+    }
+
+    if (ok && (!best || score < best_score)) {
+      best = c;
+      best_score = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * @brief Focus the nearest window in the given direction.
+ *
+ * Falls back to the adjacent output when the current monitor has no window
+ * on that side (mirrors focusmon's monitor switching).
+ */
+void focusdir(const Arg *arg) {
+  if (!selmon)
+    return;
+  Client *sel = focustop(selmon);
+  Client *target = sel ? client_directional(selmon, sel, arg->i) : NULL;
+  if (target) {
+    focusclient(target, 1);
+    return;
+  }
+
+  Monitor *m = dirtomon((enum wlr_direction)arg->i);
+  if (m && m != selmon) {
+    selmon = m;
+    focusclient(focustop(m), 1);
+  }
+}
+
+/**
+ * @brief Swap the focused window with its neighbour in the given direction.
+ *
+ * Tiled windows exchange their dwindle nodes (topology and ratios intact);
+ * floating windows exchange positions. Mixed pairs are ignored in v1.
+ */
+void swapwindow(const Arg *arg) {
+  if (!selmon)
+    return;
+  Client *sel = focustop(selmon);
+  if (!sel || sel->isfullscreen)
+    return;
+
+  Client *target = client_directional(selmon, sel, arg->i);
+  if (!target || target->isfullscreen)
+    return;
+
+  if (!sel->isfloating && !target->isfloating) {
+    dwindle_swap_clients(sel, target);
+    arrange(selmon);
+  } else if (sel->isfloating && target->isfloating) {
+    struct wlr_box tmp = sel->geom;
+    resize(sel, target->geom, 0);
+    resize(target, tmp, 0);
+  }
+  focusclient(sel, 1);
+}
+
+/**
+ * @brief Keyboard resize of the focused window.
+ *
+ * Floating windows grow/shrink by dx/dy pixels; tiled windows adjust the
+ * dwindle split ratio through dwindle_resize_client().
+ */
+void resizeactive(const Arg *arg) {
+  Client *sel = focustop(selmon);
+  if (!sel || !arg || !arg->v || sel->isfullscreen)
+    return;
+  const ResizeArg *r = arg->v;
+
+  if (sel->isfloating) {
+    struct wlr_box geo = sel->geom;
+    geo.width = MAX(50 + 2 * (int)sel->bw, geo.width + r->dx);
+    geo.height = MAX(50 + 2 * (int)sel->bw, geo.height + r->dy);
+    resize(sel, geo, 1);
+  } else {
+    dwindle_resize_client(sel, r->dx, r->dy);
+  }
+}
+
 /** Handle fullscreen request from client */
 void fullscreennotify(struct wl_listener *listener, void *data) {
   Client *c = wl_container_of(listener, c, fullscreen);

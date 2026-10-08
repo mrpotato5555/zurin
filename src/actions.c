@@ -27,8 +27,10 @@ void action_free_arg(void (*func)(const Arg *), const Arg *arg) {
     for (int i = 0; argv[i]; i++)
       free(argv[i]);
     free(argv);
+  } else if (func == resizeactive) {
+    free((void *)arg->v);
   }
-  /* Add new payload-owning actions here (resizeactive, mode, ...). */
+  /* Add new payload-owning actions here (mode, ...). */
 }
 
 /** Build a NULL-terminated argv array from a shell-style command string. */
@@ -148,6 +150,41 @@ int action_parse(const char *line, void (**func)(const Arg *), Arg *arg,
   } else if (strcmp(cmd, "focusstack") == 0) {
     *func = focusstack;
     arg->i = argstr ? atoi(argstr) : 0;
+  } else if (strcmp(cmd, "focusdir") == 0) {
+    int dir = parse_direction(argstr);
+    if (!dir) {
+      snprintf(errbuf, errbuf_size, "focusdir requires left|right|up|down");
+      free(buf);
+      return -1;
+    }
+    *func = focusdir;
+    arg->i = dir;
+  } else if (strcmp(cmd, "swapwindow") == 0) {
+    int dir = parse_direction(argstr);
+    if (!dir) {
+      snprintf(errbuf, errbuf_size, "swapwindow requires left|right|up|down");
+      free(buf);
+      return -1;
+    }
+    *func = swapwindow;
+    arg->i = dir;
+  } else if (strcmp(cmd, "resizeactive") == 0) {
+    int dx = 0, dy = 0;
+    if (!argstr || sscanf(argstr, "%d %d", &dx, &dy) != 2) {
+      snprintf(errbuf, errbuf_size, "resizeactive requires 'dx dy'");
+      free(buf);
+      return -1;
+    }
+    ResizeArg *r = malloc(sizeof(*r));
+    if (!r) {
+      snprintf(errbuf, errbuf_size, "out of memory");
+      free(buf);
+      return -1;
+    }
+    r->dx = dx;
+    r->dy = dy;
+    *func = resizeactive;
+    arg->v = r;
   } else if (strcmp(cmd, "zoom") == 0) {
     *func = zoom;
   } else if (strcmp(cmd, "view") == 0 || strcmp(cmd, "workspace") == 0) {
