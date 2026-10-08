@@ -68,28 +68,6 @@ static Button *default_buttons = NULL;
 static Gesture *default_gestures = NULL;
 static Rule *default_rules = NULL;
 
-extern void spawn(const Arg *arg);
-extern void focusstack(const Arg *arg);
-extern void zoom(const Arg *arg);
-extern void view(const Arg *arg);
-extern void view_next(const Arg *arg);
-extern void view_prev(const Arg *arg);
-extern void killclient(const Arg *arg);
-extern void togglefloating(const Arg *arg);
-extern void togglefullscreen(const Arg *arg);
-extern void tag(const Arg *arg);
-extern void toggletag(const Arg *arg);
-extern void toggleview(const Arg *arg);
-extern void focusmon(const Arg *arg);
-extern void tagmon(const Arg *arg);
-extern void quit(const Arg *arg);
-extern void moveresize(const Arg *arg);
-extern void chvt(const Arg *arg);
-extern void setlayout(const Arg *arg);
-extern void dwindle(Monitor *m);
-
-void dwindle(Monitor *m);
-
 static void parse_env(toml_table_t *conf);
 static void parse_apps(toml_table_t *conf);
 static void parse_autostart(toml_table_t *conf);
@@ -358,15 +336,6 @@ static void setup_defaults(void) {
   default_rules_count = cfg.rules_count;
 }
 
-/** Free a NULL-terminated argv array allocated by the bind parsers. */
-static void free_argv(char **argv) {
-  if (!argv)
-    return;
-  for (int i = 0; argv[i]; i++)
-    free(argv[i]);
-  free(argv);
-}
-
 /**
  * Free the heap-allocated parts of the TOML portion of a keys array.
  * After parsing, arrays are laid out [TOML binds | static defaults], so the
@@ -377,10 +346,8 @@ static void free_keys_toml(Key *keys, size_t count) {
     return;
   size_t toml_count =
       count > default_keys_count ? count - default_keys_count : 0;
-  for (size_t i = 0; i < toml_count; i++) {
-    if (keys[i].func == spawn && keys[i].arg.v)
-      free_argv((char **)keys[i].arg.v);
-  }
+  for (size_t i = 0; i < toml_count; i++)
+    action_free_arg(keys[i].func, &keys[i].arg);
 }
 
 /** Free the heap-allocated parts of the TOML portion of a gestures array. */
@@ -389,10 +356,8 @@ static void free_gestures_toml(Gesture *gestures, size_t count) {
     return;
   size_t toml_count =
       count > default_gestures_count ? count - default_gestures_count : 0;
-  for (size_t i = 0; i < toml_count; i++) {
-    if (gestures[i].func == spawn && gestures[i].arg.v)
-      free_argv((char **)gestures[i].arg.v);
-  }
+  for (size_t i = 0; i < toml_count; i++)
+    action_free_arg(gestures[i].func, &gestures[i].arg);
 }
 
 /** Free the strdup'd id/title of the TOML portion of a rules array. */
@@ -940,45 +905,6 @@ static void parse_keyboard(toml_table_t *conf) {
   cfg.repeat_delay = cfg.keyboard.repeat_delay;
 }
 
-static void (*get_action_func(const char *name))(const Arg *arg) {
-  if (strcmp(name, "spawn") == 0)
-    return spawn;
-  if (strcmp(name, "focusstack") == 0)
-    return focusstack;
-  if (strcmp(name, "zoom") == 0)
-    return zoom;
-  if (strcmp(name, "view") == 0)
-    return view;
-  if (strcmp(name, "workspace") == 0)
-    return view;
-  if (strcmp(name, "kill") == 0 || strcmp(name, "killclient") == 0)
-    return killclient;
-  if (strcmp(name, "toggle_floating") == 0 ||
-      strcmp(name, "togglefloating") == 0)
-    return togglefloating;
-  if (strcmp(name, "fullscreen") == 0 || strcmp(name, "togglefullscreen") == 0)
-    return togglefullscreen;
-  if (strcmp(name, "tag") == 0 || strcmp(name, "move_to_workspace") == 0)
-    return tag;
-  if (strcmp(name, "toggletag") == 0)
-    return toggletag;
-  if (strcmp(name, "toggleview") == 0)
-    return toggleview;
-  if (strcmp(name, "focusmon") == 0)
-    return focusmon;
-  if (strcmp(name, "tagmon") == 0)
-    return tagmon;
-  if (strcmp(name, "quit") == 0)
-    return quit;
-  if (strcmp(name, "chvt") == 0)
-    return chvt;
-  if (strcmp(name, "setlayout") == 0)
-    return setlayout;
-  if (strcmp(name, "screenshot") == 0)
-    return screenshot_take;
-  return NULL;
-}
-
 static void parse_keybinds(toml_table_t *conf) {
   toml_table_t *keys = toml_table_in(conf, "keybinds");
   if (!keys || toml_table_nkval(keys) <= 0) {
@@ -1023,105 +949,11 @@ static void parse_keybinds(toml_table_t *conf) {
     k->mod = mod;
     free(kdup);
 
-    char *vdup = strdup(val.u.s);
-    char *cmd = strtok(vdup, " ");
-    char *argstr = strtok(NULL, "");
+    char errbuf[256];
+    if (action_parse(val.u.s, &k->func, &k->arg, errbuf, sizeof(errbuf)) < 0)
+      config_error("keybind '%s': %s (ignored)\n", keystr, errbuf);
 
-    if (cmd) {
-      k->func = get_action_func(cmd);
-      if (!k->func)
-        config_error("keybind '%s': unknown action '%s' (ignored)\n", keystr,
-                     cmd);
-    }
-
-    if (k->func) {
-      if (strcmp(cmd, "spawn") == 0) {
-        if (!argstr) {
-          config_error(
-              "keybind '%s': spawn requires a command (ignored)\n", keystr);
-          k->func = NULL;
-        } else {
-          char *cmd_to_parse = strdup(argstr);
-
-          if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
-            free(cmd_to_parse);
-            cmd_to_parse = strdup(cfg.terminal);
-          } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
-            free(cmd_to_parse);
-            cmd_to_parse = strdup(cfg.menu);
-          }
-
-          int argc = 0;
-          char *tmp = strdup(cmd_to_parse);
-          char *t = strtok(tmp, " ");
-          while (t) {
-            argc++;
-            t = strtok(NULL, " ");
-          }
-          free(tmp);
-
-          if (argc == 0) {
-            /* e.g. "spawn   " (whitespace only) — argv would be empty. */
-            config_error(
-                "keybind '%s': spawn requires a command (ignored)\n", keystr);
-            k->func = NULL;
-          } else {
-            char **argv = calloc(argc + 2, sizeof(char *));
-            if (!argv) {
-              config_error("out of memory parsing [keybinds]\n");
-              k->func = NULL;
-            } else {
-              int ac = 0;
-              char *p = strtok(cmd_to_parse, " ");
-              while (p) {
-                argv[ac++] = strdup(p);
-                p = strtok(NULL, " ");
-              }
-              k->arg.v = (const void *)argv;
-            }
-          }
-          free(cmd_to_parse);
-        }
-      } else if (strcmp(cmd, "setlayout") == 0 && argstr) {
-        int idx = atoi(argstr) - 1;
-        if (idx >= 0 && idx < (int)cfg.layouts_count && cfg.layouts) {
-          k->arg.v = (const void *)&cfg.layouts[idx];
-        } else {
-          config_error("keybind '%s': setlayout: invalid layout '%s' "
-                       "(ignored)\n",
-                       keystr, argstr);
-          k->func = NULL;
-        }
-      } else if (strcmp(cmd, "workspace") == 0 && argstr) {
-        int ws = atoi(argstr);
-        if (ws >= 1 && ws <= 10)
-          k->arg.ui = 1 << (ws - 1);
-      } else if (strcmp(cmd, "move_to_workspace") == 0 && argstr) {
-        int ws = atoi(argstr);
-        if (ws >= 1 && ws <= 10)
-          k->arg.ui = 1 << (ws - 1);
-      } else if (strcmp(cmd, "chvt") == 0 && argstr) {
-        k->arg.ui = atoi(argstr);
-      } else if (strcmp(cmd, "screenshot") == 0) {
-        if (argstr && strcmp(argstr, "window") == 0) {
-          k->arg.i = SCREENSHOT_WINDOW;
-        } else if (argstr && strcmp(argstr, "output") == 0) {
-          k->arg.i = SCREENSHOT_OUTPUT;
-        } else if (argstr && strcmp(argstr, "region") == 0) {
-          k->arg.i = SCREENSHOT_REGION;
-        } else {
-          config_error("keybind '%s': screenshot requires region|window|"
-                       "output (ignored)\n",
-                       keystr);
-          k->func = NULL;
-        }
-      } else if (argstr) {
-        k->arg.ui = atoi(argstr);
-      }
-    }
-
-    free(vdup);
-    free(val.u.s); /* C2: toml_string_in returns a heap copy */
+    free(val.u.s); /* toml_string_in returns a heap copy */
     added++;
   }
 
@@ -1318,66 +1150,10 @@ static void parse_gestures(toml_table_t *conf) {
     }
     g->gesture = gesture;
 
-    char *vdup = strdup(val.u.s);
-    char *cmd = strtok(vdup, " ");
-    char *argstr = strtok(NULL, "");
+    char errbuf[256];
+    if (action_parse(val.u.s, &g->func, &g->arg, errbuf, sizeof(errbuf)) < 0)
+      config_error("gesture '%s': %s (ignored)\n", keystr, errbuf);
 
-    if (cmd) {
-      g->func = get_action_func(cmd);
-      if (!g->func)
-        config_error("gesture '%s': unknown action '%s' (ignored)\n", keystr,
-                     cmd);
-    }
-
-    if (g->func) {
-      if (strcmp(cmd, "spawn") == 0) {
-        if (!argstr) {
-          config_error(
-              "gesture '%s': spawn requires a command (ignored)\n", keystr);
-          g->func = NULL;
-        } else {
-          char *cmd_to_parse = strdup(argstr);
-          if (strcmp(argstr, "terminal") == 0 && cfg.terminal) {
-            free(cmd_to_parse);
-            cmd_to_parse = strdup(cfg.terminal);
-          } else if (strcmp(argstr, "menu") == 0 && cfg.menu) {
-            free(cmd_to_parse);
-            cmd_to_parse = strdup(cfg.menu);
-          }
-          int argc = 0;
-          char *tmp = strdup(cmd_to_parse);
-          char *t = strtok(tmp, " ");
-          while (t) { argc++; t = strtok(NULL, " "); }
-          free(tmp);
-          if (argc == 0) {
-            /* e.g. "spawn   " (whitespace only) — argv would be empty. */
-            config_error(
-                "gesture '%s': spawn requires a command (ignored)\n", keystr);
-            g->func = NULL;
-          } else {
-            char **argv = calloc(argc + 2, sizeof(char *));
-            if (!argv) {
-              config_error("out of memory parsing [gestures]\n");
-              g->func = NULL;
-            } else {
-              int ac = 0;
-              char *p = strtok(cmd_to_parse, " ");
-              while (p) { argv[ac++] = strdup(p); p = strtok(NULL, " "); }
-              g->arg.v = (const void *)argv;
-            }
-          }
-          free(cmd_to_parse);
-        }
-      } else if ((strcmp(cmd, "workspace") == 0 || strcmp(cmd, "view") == 0) && argstr) {
-        int ws = atoi(argstr);
-        if (ws >= 1 && ws <= 10) g->arg.ui = 1 << (ws - 1);
-        else if (strcmp(argstr, "all") == 0) g->arg.ui = ~0;
-      } else if (argstr) {
-        g->arg.ui = atoi(argstr);
-      }
-    }
-
-    free(vdup);
     free(val.u.s);
     added++;
   }

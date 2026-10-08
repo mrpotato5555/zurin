@@ -541,6 +541,23 @@ void die(const char *fmt, ...);
 int fd_set_nonblock(int fd);
 
 /* ========================================================================== */
+/*                           ACTION PARSING                                   */
+/* ========================================================================== */
+
+/**
+ * Parse an action string into a function pointer plus Arg.
+ *
+ * Used by keybinds, gestures and the IPC `dispatch` command so all three
+ * accept the same syntax. On success returns 0; payload-owning actions keep
+ * their allocation in arg->v and must be released with action_free_arg().
+ * On failure returns -1 and fills errbuf with a human-readable reason.
+ */
+int action_parse(const char *line, void (**func)(const Arg *), Arg *arg,
+                 char *errbuf, size_t errbuf_size);
+/** Release the heap payload owned by a parsed (func, arg) pair, if any. */
+void action_free_arg(void (*func)(const Arg *), const Arg *arg);
+
+/* ========================================================================== */
 /*                       KEYBIND ACTION FUNCTIONS                             */
 /* ========================================================================== */
 

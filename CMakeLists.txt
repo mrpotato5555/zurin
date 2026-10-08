@@ -101,6 +101,7 @@ add_custom_target(protocols ALL DEPENDS ${PROTOCOL_HEADERS})
 # Source files
 set(SOURCES
     src/main.c
+    src/actions.c
     src/input.c
     src/screenshot.c
     src/monitor.c
