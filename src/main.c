@@ -483,30 +483,63 @@ void setup(void) {
 
 int main(int argc, char *argv[]) {
   char *startup_cmd = NULL;
+  char *config_path = NULL;
+  int check_config = 0;
   int c;
 
-  while ((c = getopt(argc, argv, "s:hdv")) != -1) {
-    if (c == 's')
+  while ((c = getopt(argc, argv, "s:c:hdtv")) != -1) {
+    switch (c) {
+    case 's':
       startup_cmd = optarg;
-    else if (c == 'd')
+      break;
+    case 'c':
+      config_path = optarg;
+      break;
+    case 'd':
       cfg.log_level = WLR_DEBUG;
-    else if (c == 'v')
+      break;
+    case 't':
+      check_config = 1;
+      break;
+    case 'v':
       die("zurin " VERSION);
-    else
+      break;
+    default:
       goto usage;
+    }
   }
   if (optind < argc)
     goto usage;
 
+  if (check_config) {
+    int rc = config_load(config_path);
+    if (rc == -2) {
+      fprintf(stderr,
+              "Zurin: config validation failed: no config file found\n");
+      return EXIT_FAILURE;
+    }
+    if (rc != 0) {
+      fprintf(stderr, "Zurin: config validation failed\n");
+      return EXIT_FAILURE;
+    }
+    int errs = config_error_count();
+    if (errs > 0) {
+      fprintf(stderr, "Zurin: config has %d error(s)\n", errs);
+      return EXIT_FAILURE;
+    }
+    printf("Zurin: config is valid\n");
+    return EXIT_SUCCESS;
+  }
+
   if (!getenv("XDG_RUNTIME_DIR"))
     die("XDG_RUNTIME_DIR must be set");
   /* NULL path: resolve via XDG_CONFIG_HOME → ~/.config → ./config.toml */
-  config_load(NULL);
+  config_load(config_path);
   setup();
   run(startup_cmd);
   cleanup();
   return EXIT_SUCCESS;
 
 usage:
-  die("Usage: %s [-v] [-d] [-s startup command]", argv[0]);
+  die("Usage: %s [-v] [-d] [-t] [-c config] [-s startup command]", argv[0]);
 }

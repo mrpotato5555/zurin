@@ -12,6 +12,51 @@ Config cfg = {0};
 static int config_has_loaded = 0;
 static int config_initialized = 0;
 
+/** Number of semantic problems found by the last config_load(). */
+static int config_error_total = 0;
+
+int config_error_count(void) { return config_error_total; }
+
+/**
+ * @brief Report a semantic configuration problem and count it.
+ *
+ * Semantic problems (unknown action, invalid color, malformed value) do not
+ * stop the compositor: the offending entry is ignored and the rest of the
+ * config is used. `zurin -t` uses the counter to fail validation.
+ */
+static void config_error(const char *fmt, ...) {
+  va_list ap;
+  fprintf(stderr, "Zurin: ");
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+  config_error_total++;
+}
+
+/**
+ * @brief Warn about keys in a known table that no parser will ever read.
+ *
+ * Catches typos like `gaps_inn` in sections with a fixed key set. Counted as
+ * an error for `zurin -t` because the user clearly meant something.
+ */
+static void warn_unknown_keys(toml_table_t *tab, const char *section,
+                              const char *const *known, size_t known_count) {
+  for (int i = 0;; i++) {
+    const char *key = toml_key_in(tab, i);
+    if (!key)
+      break;
+    int found = 0;
+    for (size_t j = 0; j < known_count; j++) {
+      if (strcmp(key, known[j]) == 0) {
+        found = 1;
+        break;
+      }
+    }
+    if (!found)
+      config_error("[%s] unknown key '%s'\n", section, key);
+  }
+}
+
 /* Default bind arrays. setup_defaults() points these at its own static
  * storage; they live for the whole process and are never freed. */
 static size_t default_keys_count = 0;
@@ -74,7 +119,7 @@ static void parse_color(const char *str, float out[4]) {
     n = sscanf(str, "%8x", &hex);
 
   if (n != 1) {
-    fprintf(stderr, "Zurin: invalid color '%s' (using opaque black)\n", str);
+    config_error("invalid color '%s' (using opaque black)\n", str);
     out[0] = out[1] = out[2] = 0.0f;
     out[3] = 1.0f;
     return;
@@ -468,6 +513,8 @@ static FILE *try_open_config(char *resolved_path, size_t path_size) {
 
 int config_load(const char *path) {
 
+  config_error_total = 0;
+
   if (!config_initialized) {
     setup_defaults();
     config_initialized = 1;
@@ -490,7 +537,7 @@ int config_load(const char *path) {
     fprintf(stderr, "Zurin: No config file found (using defaults)\n");
     fprintf(stderr, "  Searched: XDG_CONFIG_HOME, ~/.config/zurin, "
                     "./config.toml, /etc/zurin\n");
-    return 0;
+    return -2; /* no config file at all: only fatal for `zurin -t` */
   }
 
   char errbuf[256];
@@ -498,7 +545,7 @@ int config_load(const char *path) {
   fclose(fp);
 
   if (!conf) {
-    fprintf(stderr, "Zurin: Config parse error: %s\n", errbuf);
+    config_error("Config parse error: %s\n", errbuf);
     /* Failed parse: leave the previously loaded config untouched. */
     return -1;
   }
@@ -540,7 +587,7 @@ static void parse_env(toml_table_t *conf) {
       keys = calloc(count, sizeof(char *));
       values = calloc(count, sizeof(char *));
       if (!keys || !values) {
-        fprintf(stderr, "Zurin: out of memory parsing [env]\n");
+        config_error("out of memory parsing [env]\n");
         free(keys);
         free(values);
         return;
@@ -592,7 +639,7 @@ static void parse_apps(toml_table_t *conf) {
     if (count > 0) {
       new_apps = calloc(count, sizeof(App));
       if (!new_apps) {
-        fprintf(stderr, "Zurin: out of memory parsing [apps]\n");
+        config_error("out of memory parsing [apps]\n");
       } else {
         size_t n = 0;
         for (int i = 0;; i++) {
@@ -655,7 +702,7 @@ static void parse_autostart(toml_table_t *conf) {
     if (count > 0) {
       new_autostart = calloc(count, sizeof(AutostartCmd));
       if (!new_autostart) {
-        fprintf(stderr, "Zurin: out of memory parsing [autostart]\n");
+        config_error("out of memory parsing [autostart]\n");
         return;
       }
 
@@ -691,7 +738,7 @@ static void parse_monitors(toml_table_t *conf) {
     if (count > 0) {
       new_monitors = calloc(count, sizeof(MonitorConfig));
       if (!new_monitors) {
-        fprintf(stderr, "Zurin: out of memory parsing [monitors]\n");
+        config_error("out of memory parsing [monitors]\n");
         return;
       }
 
@@ -759,9 +806,20 @@ static void parse_appearance(toml_table_t *conf) {
   if (!settings)
     return;
 
+  static const char *const settings_keys[] = {"appearance", "keyboard",
+                                              "input"};
+  warn_unknown_keys(settings, "settings", settings_keys, LENGTH(settings_keys));
+
   toml_table_t *appearance = toml_table_in(settings, "appearance");
   if (!appearance)
     return;
+
+  static const char *const appearance_keys[] = {
+      "gaps_in",       "gaps_out",           "border_width",
+      "active_border_color", "inactive_border_color", "wallpaper",
+      "wallpaper_mode", "active_opacity",    "inactive_opacity"};
+  warn_unknown_keys(appearance, "settings.appearance", appearance_keys,
+                    LENGTH(appearance_keys));
 
   toml_datum_t gaps_in = toml_int_in(appearance, "gaps_in");
   if (gaps_in.ok)
@@ -780,14 +838,16 @@ static void parse_appearance(toml_table_t *conf) {
   toml_datum_t active = toml_string_in(appearance, "active_border_color");
   if (active.ok) {
     parse_color(active.u.s, cfg.appearance.active_border_color);
-    parse_color(active.u.s, cfg.focuscolor);
+    memcpy(cfg.focuscolor, cfg.appearance.active_border_color,
+           sizeof(cfg.focuscolor));
     free(active.u.s);
   }
 
   toml_datum_t inactive = toml_string_in(appearance, "inactive_border_color");
   if (inactive.ok) {
     parse_color(inactive.u.s, cfg.appearance.inactive_border_color);
-    parse_color(inactive.u.s, cfg.bordercolor);
+    memcpy(cfg.bordercolor, cfg.appearance.inactive_border_color,
+           sizeof(cfg.bordercolor));
     free(inactive.u.s);
   }
 
@@ -827,10 +887,21 @@ static void parse_keyboard(toml_table_t *conf) {
   if (settings) {
     toml_table_t *keyboard = toml_table_in(settings, "keyboard");
     if (keyboard) {
+      static const char *const keyboard_keys[] = {
+          "layout", "variant", "options", "repeat_rate", "repeat_delay"};
+      warn_unknown_keys(keyboard, "settings.keyboard", keyboard_keys,
+                        LENGTH(keyboard_keys));
+
       toml_datum_t l = toml_string_in(keyboard, "layout");
       if (l.ok) {
         free(layout);
         layout = l.u.s;
+      }
+
+      toml_datum_t v = toml_string_in(keyboard, "variant");
+      if (v.ok) {
+        free(variant);
+        variant = v.u.s;
       }
 
       toml_datum_t o = toml_string_in(keyboard, "options");
@@ -919,7 +990,7 @@ static void parse_keybinds(toml_table_t *conf) {
 
   Key *new_keys = calloc(default_keys_count + count, sizeof(Key));
   if (!new_keys) {
-    fprintf(stderr, "Zurin: out of memory parsing [keybinds]\n");
+    config_error("out of memory parsing [keybinds]\n");
     return;
   }
 
@@ -959,17 +1030,15 @@ static void parse_keybinds(toml_table_t *conf) {
     if (cmd) {
       k->func = get_action_func(cmd);
       if (!k->func)
-        fprintf(stderr,
-                "Zurin: keybind '%s': unknown action '%s' (ignored)\n", keystr,
-                cmd);
+        config_error("keybind '%s': unknown action '%s' (ignored)\n", keystr,
+                     cmd);
     }
 
     if (k->func) {
       if (strcmp(cmd, "spawn") == 0) {
         if (!argstr) {
-          fprintf(stderr,
-                  "Zurin: keybind '%s': spawn requires a command (ignored)\n",
-                  keystr);
+          config_error(
+              "keybind '%s': spawn requires a command (ignored)\n", keystr);
           k->func = NULL;
         } else {
           char *cmd_to_parse = strdup(argstr);
@@ -993,15 +1062,13 @@ static void parse_keybinds(toml_table_t *conf) {
 
           if (argc == 0) {
             /* e.g. "spawn   " (whitespace only) — argv would be empty. */
-            fprintf(stderr,
-                    "Zurin: keybind '%s': spawn requires a command (ignored)\n",
-                    keystr);
+            config_error(
+                "keybind '%s': spawn requires a command (ignored)\n", keystr);
             k->func = NULL;
           } else {
             char **argv = calloc(argc + 2, sizeof(char *));
             if (!argv) {
-              fprintf(stderr,
-                      "Zurin: out of memory parsing [keybinds]\n");
+              config_error("out of memory parsing [keybinds]\n");
               k->func = NULL;
             } else {
               int ac = 0;
@@ -1020,10 +1087,9 @@ static void parse_keybinds(toml_table_t *conf) {
         if (idx >= 0 && idx < (int)cfg.layouts_count && cfg.layouts) {
           k->arg.v = (const void *)&cfg.layouts[idx];
         } else {
-          fprintf(stderr,
-                  "Zurin: keybind '%s': setlayout: invalid layout '%s' "
-                  "(ignored)\n",
-                  keystr, argstr);
+          config_error("keybind '%s': setlayout: invalid layout '%s' "
+                       "(ignored)\n",
+                       keystr, argstr);
           k->func = NULL;
         }
       } else if (strcmp(cmd, "workspace") == 0 && argstr) {
@@ -1044,10 +1110,9 @@ static void parse_keybinds(toml_table_t *conf) {
         } else if (argstr && strcmp(argstr, "region") == 0) {
           k->arg.i = SCREENSHOT_REGION;
         } else {
-          fprintf(stderr,
-                  "Zurin: keybind '%s': screenshot requires region|window|"
-                  "output (ignored)\n",
-                  keystr);
+          config_error("keybind '%s': screenshot requires region|window|"
+                       "output (ignored)\n",
+                       keystr);
           k->func = NULL;
         }
       } else if (argstr) {
@@ -1113,7 +1178,7 @@ static void parse_mousebinds(toml_table_t *conf) {
 
   Button *new_buttons = calloc(default_buttons_count + count, sizeof(Button));
   if (!new_buttons) {
-    fprintf(stderr, "Zurin: out of memory parsing [keybinds.mouse]\n");
+    config_error("out of memory parsing [keybinds.mouse]\n");
     return;
   }
 
@@ -1147,9 +1212,8 @@ static void parse_mousebinds(toml_table_t *conf) {
     if (action) {
       b->func = get_mouse_action_func(action);
       if (!b->func)
-        fprintf(stderr,
-                "Zurin: mousebind '%s': unknown action '%s' (ignored)\n",
-                keystr, action);
+        config_error("mousebind '%s': unknown action '%s' (ignored)\n",
+                     keystr, action);
     }
     if (b->func) {
       if (strcmp(action, "move") == 0)
@@ -1208,7 +1272,7 @@ static void parse_gestures(toml_table_t *conf) {
 
   Gesture *new_gestures = calloc(default_gestures_count + count, sizeof(Gesture));
   if (!new_gestures) {
-    fprintf(stderr, "Zurin: out of memory parsing [gestures]\n");
+    config_error("out of memory parsing [gestures]\n");
     return;
   }
 
@@ -1248,8 +1312,7 @@ static void parse_gestures(toml_table_t *conf) {
     free(kdup);
 
     if (gesture < 0 || !parse_ok) {
-      fprintf(stderr, "Zurin: gesture '%s': malformed gesture (ignored)\n",
-              keystr);
+      config_error("gesture '%s': malformed gesture (ignored)\n", keystr);
       free(val.u.s);
       continue;
     }
@@ -1262,17 +1325,15 @@ static void parse_gestures(toml_table_t *conf) {
     if (cmd) {
       g->func = get_action_func(cmd);
       if (!g->func)
-        fprintf(stderr,
-                "Zurin: gesture '%s': unknown action '%s' (ignored)\n", keystr,
-                cmd);
+        config_error("gesture '%s': unknown action '%s' (ignored)\n", keystr,
+                     cmd);
     }
 
     if (g->func) {
       if (strcmp(cmd, "spawn") == 0) {
         if (!argstr) {
-          fprintf(stderr,
-                  "Zurin: gesture '%s': spawn requires a command (ignored)\n",
-                  keystr);
+          config_error(
+              "gesture '%s': spawn requires a command (ignored)\n", keystr);
           g->func = NULL;
         } else {
           char *cmd_to_parse = strdup(argstr);
@@ -1290,14 +1351,13 @@ static void parse_gestures(toml_table_t *conf) {
           free(tmp);
           if (argc == 0) {
             /* e.g. "spawn   " (whitespace only) — argv would be empty. */
-            fprintf(stderr,
-                    "Zurin: gesture '%s': spawn requires a command (ignored)\n",
-                    keystr);
+            config_error(
+                "gesture '%s': spawn requires a command (ignored)\n", keystr);
             g->func = NULL;
           } else {
             char **argv = calloc(argc + 2, sizeof(char *));
             if (!argv) {
-              fprintf(stderr, "Zurin: out of memory parsing [gestures]\n");
+              config_error("out of memory parsing [gestures]\n");
               g->func = NULL;
             } else {
               int ac = 0;
@@ -1347,7 +1407,7 @@ static void parse_rules(toml_table_t *conf) {
 
   Rule *new_rules = calloc(default_rules_count + count, sizeof(Rule));
   if (!new_rules) {
-    fprintf(stderr, "Zurin: out of memory parsing [rules]\n");
+    config_error("out of memory parsing [rules]\n");
     return;
   }
 
@@ -1379,9 +1439,8 @@ static void parse_rules(toml_table_t *conf) {
       if (tags >= 1 && tags <= TAGCOUNT) {
         r->tags = 1u << (tags - 1);
       } else {
-        fprintf(stderr,
-                "Zurin: rule '%s': invalid tags value %ld (ignored)\n", key,
-                (long)tags);
+        config_error("rule '%s': invalid tags value %ld (ignored)\n", key,
+                     (long)tags);
       }
     }
 

@@ -482,6 +482,8 @@ extern void *exclusive_focus;     /**< Client with exclusive keyboard focus */
 
 /** Load configuration from TOML file */
 int config_load(const char *path);
+/** Number of semantic errors from the last config_load() */
+int config_error_count(void);
 /** Reload configuration at runtime */
 void config_reload(void);
 /** Reapply keyboard settings after reload */
