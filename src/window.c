@@ -29,33 +29,153 @@ void applybounds(Client *c, struct wlr_box *bbox) {
     c->geom.y = bbox->y;
 }
 
-/** Apply window rules (floating, monitor, tags) based on app_id/title */
+/** Find a monitor by output name (rules may use monitor = "DP-1"). */
+static Monitor *monitor_by_name(const char *name) {
+  Monitor *m;
+  wl_list_for_each(m, &mons, link) {
+    if (strcmp(m->wlr_output->name, name) == 0)
+      return m;
+  }
+  return NULL;
+}
+
+/** Does the client match this rule's app_id/title conditions? */
+static int rule_matches(const Rule *r, const char *appid, const char *title) {
+  if (r->set & RULE_ID_REGEX) {
+    if (!appid || regexec(&r->id_re, appid, 0, NULL, 0) != 0)
+      return 0;
+  } else if (r->id && (!appid || !strstr(appid, r->id))) {
+    return 0;
+  }
+
+  if (r->set & RULE_TITLE_REGEX) {
+    if (!title || regexec(&r->title_re, title, 0, NULL, 0) != 0)
+      return 0;
+  } else if (r->title && (!title || !strstr(title, r->title))) {
+    return 0;
+  }
+  return 1;
+}
+
+/**
+ * @brief Apply window rules based on app_id/title.
+ *
+ * Rules are evaluated in order and only fields explicitly present in the
+ * TOML entry are applied (Rule.set bitmask), so a rule that only sets
+ * `opacity` cannot accidentally reset `floating`. `tags` from matching
+ * rules accumulate.
+ */
 void applyrules(Client *c) {
 
-  const char *appid, *title;
+  const char *appid = client_get_appid(c);
+  const char *title = client_get_title(c);
+  Monitor *mon = selmon;
   uint32_t newtags = 0;
-  int i;
+  int floating = c->isfloating;
+  int has_opacity = 0, has_size = 0, has_position = 0;
+  int has_center = 0, has_border = 0, has_gaps = 0, has_fullscreen = 0;
+  float opacity = 1.0f;
+  int pos_x = 0, pos_y = 0, size_w = 0, size_h = 0;
+  int center = 0, border = 1, gaps = 1, fullscreen = 0;
+
   const Rule *r;
-  Monitor *mon = selmon, *m;
-
-  appid = client_get_appid(c);
-  title = client_get_title(c);
-
   for (r = cfg.rules; r < (cfg.rules + cfg.rules_count); r++) {
-    if ((!r->title || strstr(title, r->title)) &&
-        (!r->id || strstr(appid, r->id))) {
-      c->isfloating = r->isfloating;
+    if (!rule_matches(r, appid, title))
+      continue;
+
+    if (r->set & RULE_FLOATING)
+      floating = r->isfloating;
+    if (r->set & RULE_TAGS)
       newtags |= r->tags;
-      i = 0;
-      wl_list_for_each(m, &mons, link) {
-        if (r->monitor == i++)
-          mon = m;
+    if (r->set & RULE_MONITOR) {
+      Monitor *m = NULL;
+      if (r->monitor_name)
+        m = monitor_by_name(r->monitor_name);
+      else {
+        int i = 0;
+        Monitor *it;
+        wl_list_for_each(it, &mons, link) {
+          if (r->monitor == i++) {
+            m = it;
+            break;
+          }
+        }
       }
+      if (m)
+        mon = m;
+    }
+    if (r->set & RULE_OPACITY) {
+      has_opacity = 1;
+      opacity = r->opacity;
+    }
+    if (r->set & RULE_SIZE) {
+      has_size = 1;
+      size_w = r->w;
+      size_h = r->h;
+    }
+    if (r->set & RULE_POSITION) {
+      has_position = 1;
+      pos_x = r->x;
+      pos_y = r->y;
+    }
+    if (r->set & RULE_CENTER) {
+      has_center = 1;
+      center = r->center;
+    }
+    if (r->set & RULE_BORDER) {
+      has_border = 1;
+      border = r->border;
+    }
+    if (r->set & RULE_GAPS) {
+      has_gaps = 1;
+      gaps = r->gaps;
+    }
+    if (r->set & RULE_FULLSCREEN) {
+      has_fullscreen = 1;
+      fullscreen = r->fullscreen;
     }
   }
 
-  c->isfloating |= client_is_float_type(c);
+  floating |= client_is_float_type(c);
+  c->isfloating = floating;
   setmon(c, mon, newtags);
+
+  /* Apply styling/geometry after the monitor is final. */
+  c->rule_fullscreen = has_fullscreen ? fullscreen : 0;
+
+  if (has_border) {
+    int new_bw = border ? (int)cfg.borderpx : 0;
+    if (c->geom.width > 0 && new_bw != (int)c->bw) {
+      /* Keep the content size: adjust for the border change. */
+      c->geom.width += 2 * (new_bw - (int)c->bw);
+      c->geom.height += 2 * (new_bw - (int)c->bw);
+    }
+    c->bw = new_bw;
+    c->border_disabled = !border;
+  }
+
+  if (has_gaps)
+    c->no_gaps = !gaps;
+
+  if (has_opacity) {
+    c->has_opacity = 1;
+    c->opacity = opacity;
+  }
+
+  if (c->isfloating && c->mon) {
+    if (has_size) {
+      c->geom.width = size_w + 2 * (int)c->bw;
+      c->geom.height = size_h + 2 * (int)c->bw;
+    }
+    if (has_position) {
+      c->geom.x = c->mon->m.x + pos_x;
+      c->geom.y = c->mon->m.y + pos_y;
+    } else if (has_center && center) {
+      c->geom.x = c->mon->w.x + (c->mon->w.width - c->geom.width) / 2;
+      c->geom.y = c->mon->w.y + (c->mon->w.height - c->geom.height) / 2;
+    }
+    applybounds(c, &c->mon->w);
+  }
 }
 
 /** Rearrange windows on a monitor using the current layout */
@@ -739,6 +859,12 @@ void mapnotify(struct wl_listener *listener, void *data) {
   }
   if (c->mon && (c->tags & c->mon->tagset[c->mon->seltags]))
     focusclient(c, 1);
+
+  /* Rule-driven fullscreen: applied after the client is mapped and focused
+   * so setfullscreen() can configure and reparent it normally. */
+  if (c->rule_fullscreen && c->mon && !c->isfullscreen)
+    setfullscreen(c, 1);
+
   printstatus();
 
 unset_fullscreen:
@@ -974,7 +1100,7 @@ void setfullscreen(Client *c, int fullscreen) {
   c->isfullscreen = fullscreen;
   if (!c->mon || !client_surface(c)->mapped)
     return;
-  c->bw = fullscreen ? 0 : cfg.borderpx;
+  c->bw = fullscreen ? 0 : (c->border_disabled ? 0 : cfg.borderpx);
   client_set_fullscreen(c, fullscreen);
   wlr_scene_node_reparent(&c->scene->node, layers[c->isfullscreen ? LyrFS
                                                   : c->isfloating ? LyrFloat

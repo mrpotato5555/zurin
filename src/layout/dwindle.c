@@ -45,10 +45,12 @@ static void apply_layout(Node *n, int gaps_in, int gaps_out, int is_root) {
     return;
   if (n->client) {
     struct wlr_box box = n->box;
-    box.x += gaps_in;
-    box.y += gaps_in;
-    box.width -= gaps_in * 2;
-    box.height -= gaps_in * 2;
+    if (!n->client->no_gaps) {
+      box.x += gaps_in;
+      box.y += gaps_in;
+      box.width -= gaps_in * 2;
+      box.height -= gaps_in * 2;
+    }
     if (box.width < 50)
       box.width = 50;
     if (box.height < 50)

@@ -157,7 +157,7 @@ static void setup_defaults(void) {
   };
 
   static Rule rules[] = {
-      {NULL, NULL, 0, 0, -1},
+      {.monitor = -1},
   };
 
   static MonitorRule monrules[] = {
@@ -360,7 +360,7 @@ static void free_gestures_toml(Gesture *gestures, size_t count) {
     action_free_arg(gestures[i].func, &gestures[i].arg);
 }
 
-/** Free the strdup'd id/title of the TOML portion of a rules array. */
+/** Free the heap parts (strings and regexes) of the TOML rules array. */
 static void free_rules_toml(Rule *rules, size_t count) {
   if (!rules)
     return;
@@ -369,6 +369,11 @@ static void free_rules_toml(Rule *rules, size_t count) {
   for (size_t i = 0; i < toml_count; i++) {
     free((void *)rules[i].id);
     free((void *)rules[i].title);
+    free(rules[i].monitor_name);
+    if (rules[i].set & RULE_ID_REGEX)
+      regfree(&rules[i].id_re);
+    if (rules[i].set & RULE_TITLE_REGEX)
+      regfree(&rules[i].title_re);
   }
 }
 
@@ -1172,6 +1177,11 @@ static void parse_gestures(toml_table_t *conf) {
   cfg.gestures_count = added + default_gestures_count;
 }
 
+/** Compile a rule regex. Returns 0 on success, -1 on invalid pattern. */
+static int compile_rule_regex(regex_t *re, const char *pattern) {
+  return regcomp(re, pattern, REG_EXTENDED | REG_NOSUB) == 0 ? 0 : -1;
+}
+
 static void parse_rules(toml_table_t *conf) {
   toml_table_t *rules = toml_table_in(conf, "rules");
   if (!rules || toml_table_ntab(rules) <= 0) {
@@ -1187,8 +1197,13 @@ static void parse_rules(toml_table_t *conf) {
     return;
   }
 
-  /* applyrules() stops at the first match: TOML rules come BEFORE the
-   * defaults so they can override them. */
+  static const char *const rule_fields[] = {
+      "id",     "app_id", "title",  "floating", "tags",  "workspace",
+      "monitor", "size",  "position", "center",  "opacity", "border",
+      "gaps",   "fullscreen"};
+
+  /* applyrules() applies every matching rule in order: TOML rules come
+   * BEFORE the defaults so they win. */
   int added = 0;
   for (int i = 0;; i++) {
     const char *key = toml_key_in(rules, i);
@@ -1197,31 +1212,175 @@ static void parse_rules(toml_table_t *conf) {
     toml_table_t *rule = toml_table_in(rules, key);
     if (!rule) continue;
 
-    Rule *r = &new_rules[added];
+    for (int k = 0;; k++) {
+      const char *field = toml_key_in(rule, k);
+      if (!field) break;
+      int known = 0;
+      for (size_t f = 0; f < LENGTH(rule_fields); f++) {
+        if (strcmp(field, rule_fields[f]) == 0) {
+          known = 1;
+          break;
+        }
+      }
+      if (!known)
+        config_error("rule '%s': unknown field '%s' (ignored)\n", key, field);
+    }
 
-    toml_datum_t id_val = toml_string_in(rule, "id");
-    if (id_val.ok) { r->id = id_val.u.s; }
-    else { r->id = strdup(key); }
+    Rule *r = &new_rules[added];
+    r->monitor = -1;
+    r->border = 1;
+    r->gaps = 1;
+    r->id = strdup(key);
+    int bad = 0;
+
+    /* app_id: regex match; legacy `id` keeps substring semantics. */
+    toml_datum_t app = toml_string_in(rule, "app_id");
+    if (app.ok) {
+      if (compile_rule_regex(&r->id_re, app.u.s) < 0) {
+        config_error("rule '%s': invalid app_id regex '%s' (rule ignored)\n",
+                     key, app.u.s);
+        bad = 1;
+      } else {
+        r->set |= RULE_ID_REGEX;
+      }
+      free(app.u.s);
+    } else {
+      toml_datum_t id_val = toml_string_in(rule, "id");
+      if (id_val.ok) {
+        free((void *)r->id);
+        r->id = id_val.u.s; /* takes ownership */
+      }
+    }
 
     toml_datum_t title = toml_string_in(rule, "title");
-    if (title.ok) r->title = title.u.s;
+    if (title.ok) {
+      if (compile_rule_regex(&r->title_re, title.u.s) < 0) {
+        config_error("rule '%s': invalid title regex '%s' (rule ignored)\n",
+                     key, title.u.s);
+        bad = 1;
+      } else {
+        r->set |= RULE_TITLE_REGEX;
+      }
+      r->title = strdup(title.u.s);
+      free(title.u.s);
+    }
 
     toml_datum_t floating = toml_bool_in(rule, "floating");
-    if (floating.ok) r->isfloating = floating.u.b;
+    if (floating.ok) {
+      r->isfloating = floating.u.b;
+      r->set |= RULE_FLOATING;
+    }
 
     toml_datum_t tags_val = toml_int_in(rule, "tags");
+    if (!tags_val.ok)
+      tags_val = toml_int_in(rule, "workspace");
     if (tags_val.ok) {
       int64_t tags = tags_val.u.i;
       if (tags >= 1 && tags <= TAGCOUNT) {
         r->tags = 1u << (tags - 1);
+        r->set |= RULE_TAGS;
       } else {
-        config_error("rule '%s': invalid tags value %ld (ignored)\n", key,
+        config_error("rule '%s': invalid workspace value %ld (ignored)\n", key,
                      (long)tags);
       }
     }
 
-    toml_datum_t mon_idx = toml_int_in(rule, "monitor");
-    if (mon_idx.ok) r->monitor = (int)mon_idx.u.i;
+    toml_datum_t mon_name = toml_string_in(rule, "monitor");
+    if (mon_name.ok) {
+      r->monitor_name = mon_name.u.s; /* takes ownership */
+      r->set |= RULE_MONITOR;
+    } else {
+      toml_datum_t mon_idx = toml_int_in(rule, "monitor");
+      if (mon_idx.ok) {
+        r->monitor = (int)mon_idx.u.i;
+        r->set |= RULE_MONITOR;
+      }
+    }
+
+    toml_array_t *size = toml_array_in(rule, "size");
+    if (size) {
+      toml_datum_t w = toml_int_at(size, 0);
+      toml_datum_t h = toml_int_at(size, 1);
+      if (toml_array_nelem(size) == 2 && w.ok && h.ok && w.u.i > 0 &&
+          h.u.i > 0) {
+        r->w = (int)w.u.i;
+        r->h = (int)h.u.i;
+        r->set |= RULE_SIZE;
+      } else {
+        config_error(
+            "rule '%s': size must be [width, height] with positive ints "
+            "(ignored)\n",
+            key);
+      }
+    }
+
+    toml_array_t *position = toml_array_in(rule, "position");
+    if (position) {
+      toml_datum_t x = toml_int_at(position, 0);
+      toml_datum_t y = toml_int_at(position, 1);
+      if (toml_array_nelem(position) == 2 && x.ok && y.ok) {
+        r->x = (int)x.u.i;
+        r->y = (int)y.u.i;
+        r->set |= RULE_POSITION;
+      } else {
+        config_error("rule '%s': position must be [x, y] (ignored)\n", key);
+      }
+    }
+
+    toml_datum_t center = toml_bool_in(rule, "center");
+    if (center.ok) {
+      r->center = center.u.b;
+      r->set |= RULE_CENTER;
+    }
+
+    toml_datum_t opacity = toml_double_in(rule, "opacity");
+    if (!opacity.ok) {
+      toml_datum_t oi = toml_int_in(rule, "opacity");
+      if (oi.ok) {
+        opacity.ok = 1;
+        opacity.u.d = (double)oi.u.i;
+      }
+    }
+    if (opacity.ok) {
+      if (opacity.u.d >= 0.0 && opacity.u.d <= 1.0) {
+        r->opacity = (float)opacity.u.d;
+        r->set |= RULE_OPACITY;
+      } else {
+        config_error(
+            "rule '%s': opacity must be between 0.0 and 1.0 (ignored)\n", key);
+      }
+    }
+
+    toml_datum_t border = toml_bool_in(rule, "border");
+    if (border.ok) {
+      r->border = border.u.b;
+      r->set |= RULE_BORDER;
+    }
+
+    toml_datum_t gaps = toml_bool_in(rule, "gaps");
+    if (gaps.ok) {
+      r->gaps = gaps.u.b;
+      r->set |= RULE_GAPS;
+    }
+
+    toml_datum_t fs = toml_bool_in(rule, "fullscreen");
+    if (fs.ok) {
+      r->fullscreen = fs.u.b;
+      r->set |= RULE_FULLSCREEN;
+    }
+
+    if (bad) {
+      /* Roll back the partially built rule (slot is reused by the next). */
+      free((void *)r->id);
+      free((void *)r->title);
+      free(r->monitor_name);
+      if (r->set & RULE_ID_REGEX)
+        regfree(&r->id_re);
+      if (r->set & RULE_TITLE_REGEX)
+        regfree(&r->title_re);
+      memset(r, 0, sizeof(*r));
+      continue;
+    }
 
     added++;
   }

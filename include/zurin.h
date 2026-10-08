@@ -19,6 +19,7 @@
 #include <libinput.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <regex.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -238,6 +239,11 @@ typedef struct {
   int isfloating;   /**< Floating state flag */
   int isurgent;     /**< Urgency hint flag */
   int isfullscreen; /**< Fullscreen state flag */
+  int no_gaps;      /**< Rule: skip inner gaps for this client */
+  int border_disabled; /**< Rule: border disabled (survives fullscreen) */
+  int rule_fullscreen; /**< Rule: enter fullscreen once mapped */
+  int has_opacity;     /**< Per-window opacity override is set */
+  float opacity;       /**< Per-window opacity override (0.0-1.0) */
   uint32_t resize;  /**< Pending resize serial */
 } Client;
 
@@ -330,12 +336,37 @@ typedef struct {
   struct wl_listener destroy;
 } SessionLock;
 
+/** Window rule field bitmask (only explicitly set fields are applied). */
+#define RULE_FLOATING (1u << 0)
+#define RULE_TAGS (1u << 1)
+#define RULE_MONITOR (1u << 2)
+#define RULE_OPACITY (1u << 3)
+#define RULE_SIZE (1u << 4)
+#define RULE_POSITION (1u << 5)
+#define RULE_CENTER (1u << 6)
+#define RULE_BORDER (1u << 7)
+#define RULE_GAPS (1u << 8)
+#define RULE_FULLSCREEN (1u << 9)
+#define RULE_ID_REGEX (1u << 10)
+#define RULE_TITLE_REGEX (1u << 11)
+
 typedef struct {
-  const char *id;
-  const char *title;
+  const char *id;    /**< app_id substring, or fallback for a regex match */
+  const char *title; /**< title substring when not using a regex */
   uint32_t tags;
   int isfloating;
-  int monitor;
+  int monitor;         /**< Monitor index, -1 when unset */
+  uint32_t set;        /**< Bitmask of fields explicitly set in the rule */
+  float opacity;       /**< 0.0-1.0 window opacity override */
+  int x, y;            /**< Floating position relative to the monitor */
+  int w, h;            /**< Floating content size in pixels */
+  int center;          /**< Center floating windows */
+  int border;          /**< 1 = keep border, 0 = hide it */
+  int gaps;            /**< 1 = keep gaps, 0 = disable inner gaps */
+  int fullscreen;      /**< Start fullscreen when mapped */
+  char *monitor_name;  /**< Monitor by output name (overrides index) */
+  regex_t id_re;       /**< Compiled app_id regex (RULE_ID_REGEX) */
+  regex_t title_re;    /**< Compiled title regex (RULE_TITLE_REGEX) */
 } Rule;
 
 typedef struct {
