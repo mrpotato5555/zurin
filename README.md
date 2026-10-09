@@ -5,12 +5,26 @@ A modular Wayland compositor with Dwindle tiling layout and TOML-based runtime c
 ## Features
 
 - **Dwindle Layout**: Smart binary tree tiling with cursor-aware window placement
-- **Runtime Configuration**: TOML-based configuration with functional hot-reload (keybinds, appearance, wallpaper and input settings are reapplied live on save)
+- **Directional Control**: `focusdir`, `swapwindow` and keyboard `resizeactive` for keyboard-driven layouts
+- **Runtime Configuration**: TOML-based configuration with functional hot-reload (keybinds, appearance, wallpaper and input settings are reapplied live on save) and `zurin -t` validation
+- **Window Rules**: match by app id substring or regex, title regex, floating geometry, monitor by name, opacity, borders, gaps and fullscreen
+- **Per-window Opacity**: global active/inactive opacity, rule overrides and runtime `setopacity`/IPC control
+- **Keybind Submaps**: named modes (`[keybinds.resize]`) with a safe Escape exit
 - **Modular Architecture**: Focus on scalability and customization
 - **Screencast with Consent**: PipeWire screen sharing through the XDG Desktop Portal with a user consent menu and source selection (entire screen, output or window), including an optional "always allow" permission store
 - **Interactive Screenshot**: Region/window/output capture (bound to `Super+Shift+S`) with clipboard integration
 - **Wallpaper Modes**: fill/fit/tile/center drawing modes with live reload of both path and mode
-- **Hardened IPC**: Non-blocking Unix-socket control interface (`zbus`) with peer authentication and per-client timeouts
+- **Hardened IPC**: Non-blocking Unix-socket control interface (`zbus`) with peer authentication, per-client timeouts, runtime commands (`dispatch`, `reload`, `gaps`, `opacity`, …) and a JSON event stream (`zbus subscribe`)
+
+## Documentation
+
+Full reference in [`docs/`](docs/README.md):
+
+- [Building and running](docs/building.md) — dependencies, CMake options, sessions, config validation
+- [Configuration](docs/configuration.md) — every TOML table with defaults and examples
+- [Actions](docs/actions.md) — complete action reference for keybinds, gestures and `zbus dispatch`
+- [IPC](docs/ipc.md) — commands, events, `subscribe` and examples
+- [Architecture](docs/architecture.md) — module map, scene layers, dwindle tree, internals
 
 ## Dependencies
 
@@ -83,6 +97,15 @@ zurin
 ## Configuration
 
 Edit `config.toml` in the project directory or `~/.config/zurin/config.toml`.
+Validate changes without restarting the session with:
+
+```bash
+zurin -t          # checks the resolved config
+zurin -t -c file  # checks a specific file
+```
+
+The complete reference (all tables, defaults and examples) is in
+[`docs/configuration.md`](docs/configuration.md).
 
 ### Default Keybinds
 
@@ -98,7 +121,34 @@ Edit `config.toml` in the project directory or `~/.config/zurin/config.toml`.
 | Super+Mouse Left | Move window |
 | Super+Mouse Right | Resize window |
 
-All keybinds are configurable in `config.toml` (`[keybinds]` and `[keybinds.mouse]`).
+All keybinds are configurable in `config.toml` (`[keybinds]` and
+`[keybinds.mouse]`). Directional focus/swap, keyboard resize, opacity and
+keybind submaps are available as actions — see
+[`docs/actions.md`](docs/actions.md) for the full list with examples.
+
+### Window rules and opacity
+
+Rules match by app id (substring key or `app_id` regex) and can set floating
+state, workspace, monitor (by name), size/position/center, opacity, borders,
+gaps and fullscreen:
+
+```toml
+[rules]
+"gimp" = { floating = true, size = [1200, 800], center = true }
+"kitty" = { border = false, gaps = false, opacity = 0.95 }
+```
+
+See [`docs/configuration.md#rules`](docs/configuration.md#rules).
+
+### Input
+
+```toml
+[settings.input]
+natural_scroll = false
+accel_speed = 0.0
+accel_profile = "adaptive"
+invert_buttons = false
+```
 
 ### Appearance
 
@@ -142,18 +192,37 @@ Zurin exposes a control socket at `$XDG_RUNTIME_DIR/zurin.sock`. The `zbus` clie
 
 ```bash
 zbus workspaces              # List active workspaces (JSON)
-zbus workspace list          # Same as above
-zbus workspace set N         # Switch to workspace N
+zbus workspace set N         # Switch to workspace N (or next|prev)
 zbus monitors                # List connected monitors (JSON)
 zbus clients                 # List open windows (JSON)
 zbus apps                    # List configured applications (JSON)
 zbus open <app_name>         # Launch an application from [apps]
 zbus close <id>              # Close a specific window
-zbus focus <id|next|prev>    # Focus a window or move focus
+zbus focus <id|next|prev|left|right|up|down>
 zbus show-focus              # Show details of the focused window (JSON)
+zbus version                 # Compositor and protocol version
+zbus status                  # Runtime status (mode, layout, gaps, …)
+zbus dispatch <action> …     # Run any keybind action (see docs/actions.md)
+zbus spawn <command>         # Run a shell command detached
+zbus reload                  # Reload the TOML config
+zbus gaps set <in> <out>     # Runtime gaps (gaps reset restores the TOML values)
+zbus opacity <id|active> <v> # Per-window opacity (opacity reset <id> too)
+zbus move <id> <monitor>     # Move a window to another monitor
+zbus monitor focus <name>    # Focus a monitor
+zbus screenshot region|window|output
 ```
 
-The socket is created with mode 0600 and every connection is verified with `SO_PEERCRED` (only the same UID is accepted), so a foreign local user cannot drive the compositor even if the socket path leaks.
+`zbus subscribe [event...]` streams JSON events (workspace, focus, open,
+close, title, urgent, state, mode, monitor) on a persistent connection —
+ideal for status bars and scripts:
+
+```bash
+zbus subscribe workspace focus
+{"event":"workspace_changed","monitor":"eDP-1","workspace":3}
+{"event":"client_focused","id":"0x...","title":"kitty","appid":"kitty"}
+```
+
+The socket is created with mode 0600 and every connection is verified with `SO_PEERCRED` (only the same UID is accepted), so a foreign local user cannot drive the compositor even if the socket path leaks. Full protocol reference: [`docs/ipc.md`](docs/ipc.md).
 
 ## License
 
