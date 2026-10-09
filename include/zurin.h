@@ -226,8 +226,6 @@ typedef struct {
   struct wl_listener fullscreen; /**< Fullscreen request listener */
   struct wl_listener set_decoration_mode;
   struct wl_listener destroy_decoration;
-  struct wl_listener opacity_commit; /**< Reapplies opacity after scene commits */
-  int opacity_armed;                 /**< opacity_commit listener is attached */
 #ifdef XWAYLAND
   struct wl_listener activate;   /**< XWayland activate listener */
   struct wl_listener associate;  /**< XWayland associate listener */
@@ -681,6 +679,8 @@ void resize(Client *c, struct wlr_box geo, int interact);
 void client_update_opacity(Client *c, int focused);
 /** Reapply the effective opacity to every mapped client (config reload). */
 void clients_reapply_opacity(void);
+/** Reapply opacity for a monitor before its scene commit (per-frame) */
+void clients_reapply_opacity_on(Monitor *m);
 /** Effective opacity (override or global active/inactive) */
 float client_effective_opacity(Client *c, int focused);
 /** Set client floating state */

@@ -400,6 +400,10 @@ void rendermon(struct wl_listener *listener, void *data) {
       goto skip;
   }
 
+  /* wlroots rewrites scene buffer opacity on every surface commit (root,
+   * subsurfaces, popups); restore ours before the frame is committed. */
+  clients_reapply_opacity_on(m);
+
   if (!wlr_scene_output_commit(m->scene_output, NULL))
     wlr_log(WLR_ERROR, "Failed to commit frame for output %s",
             m->wlr_output->name);

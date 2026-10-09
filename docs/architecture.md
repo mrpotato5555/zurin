@@ -83,11 +83,12 @@ wins over the global `active_opacity`/`inactive_opacity`. `client_set_opacity()`
 walks the scene tree and dims the surface buffers (borders keep their color).
 
 wlroots rewrites the scene buffer opacity on every surface commit from the
-client's alpha-modifier state (1.0 when unused), so Zurin attaches a commit
-listener in `mapnotify()` *after* the scene surface was created and reapplies
-the effective opacity after each commit (`commitopacity`). Config reloads
-call `clients_reapply_opacity()` so opacity edits apply without waiting for a
-focus change.
+client's alpha-modifier state (1.0 when unused) — including subsurfaces and
+popups, whose commits a per-client listener cannot observe. `rendermon()`
+therefore calls `clients_reapply_opacity_on()` right before committing the
+frame, restoring the effective opacity for every surface of the monitor's
+windows. Config reloads call `clients_reapply_opacity()` so opacity edits
+apply without waiting for a focus change.
 
 ## Rules
 

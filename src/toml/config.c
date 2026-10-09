@@ -1687,7 +1687,8 @@ void config_reapply_all(void) {
   }
 
   /* Global opacity changes must reach windows without waiting for a focus
-   * change (wlroots rewrites buffer opacity on commits; see commitopacity). */
+   * change (wlroots rewrites buffer opacity on commits; see
+   * clients_reapply_opacity_on). */
   clients_reapply_opacity();
 }
 
