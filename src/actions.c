@@ -29,8 +29,9 @@ void action_free_arg(void (*func)(const Arg *), const Arg *arg) {
     free(argv);
   } else if (func == resizeactive) {
     free((void *)arg->v);
+  } else if (func == setmode) {
+    free((void *)arg->v);
   }
-  /* Add new payload-owning actions here (mode, ...). */
 }
 
 /** Build a NULL-terminated argv array from a shell-style command string. */
@@ -198,6 +199,20 @@ int action_parse(const char *line, void (**func)(const Arg *), Arg *arg,
     arg->f = (float)v;
   } else if (strcmp(cmd, "resetopacity") == 0) {
     *func = resetopacity;
+  } else if (strcmp(cmd, "mode") == 0) {
+    if (!argstr || !*argstr) {
+      snprintf(errbuf, errbuf_size, "mode requires a submap name");
+      free(buf);
+      return -1;
+    }
+    char *name = strdup(argstr);
+    if (!name) {
+      snprintf(errbuf, errbuf_size, "out of memory");
+      free(buf);
+      return -1;
+    }
+    *func = setmode;
+    arg->v = name;
   } else if (strcmp(cmd, "zoom") == 0) {
     *func = zoom;
   } else if (strcmp(cmd, "view") == 0 || strcmp(cmd, "workspace") == 0) {

@@ -76,9 +76,11 @@ static void parse_appearance(toml_table_t *conf);
 static void parse_keyboard(toml_table_t *conf);
 static void parse_input(toml_table_t *conf);
 static void parse_keybinds(toml_table_t *conf);
+static void parse_submaps(toml_table_t *conf);
 static void parse_mousebinds(toml_table_t *conf);
 static void parse_gestures(toml_table_t *conf);
 static void parse_rules(toml_table_t *conf);
+static void validate_mode_targets(void);
 static void setup_defaults(void);
 
 static void parse_color(const char *str, float out[4]) {
@@ -536,9 +538,11 @@ int config_load(const char *path) {
   parse_keyboard(conf);
   parse_input(conf);
   parse_keybinds(conf);
+  parse_submaps(conf);
   parse_mousebinds(conf);
   parse_gestures(conf);
   parse_rules(conf);
+  validate_mode_targets();
 
   toml_free(conf);
 
@@ -996,6 +1000,51 @@ static void parse_input(toml_table_t *conf) {
     cfg.left_handed = invert.u.b;
 }
 
+/**
+ * Parse every string key-value pair of a keybinds table.
+ *
+ * `ctx` names the table in error messages ("keybind" or "submap 'resize'
+ * key"). Failed actions still occupy a slot (func == NULL) so callers can
+ * keep appending defaults with simple indexes.
+ */
+static size_t parse_keys_table(toml_table_t *tab, Key *keys, size_t cap,
+                               const char *ctx) {
+  size_t added = 0;
+  for (int i = 0; added < cap; i++) {
+    const char *keystr = toml_key_in(tab, i);
+    if (!keystr)
+      break;
+
+    toml_datum_t val = toml_string_in(tab, keystr);
+    if (!val.ok)
+      continue;
+
+    Key *k = &keys[added];
+
+    char *kdup = strdup(keystr);
+    char *token = strtok(kdup, "+");
+    uint32_t mod = 0;
+    while (token) {
+      char *next = strtok(NULL, "+");
+      if (next)
+        mod |= parse_modifiers(token);
+      else
+        k->keysym = parse_key(token);
+      token = next;
+    }
+    k->mod = mod;
+    free(kdup);
+
+    char errbuf[256];
+    if (action_parse(val.u.s, &k->func, &k->arg, errbuf, sizeof(errbuf)) < 0)
+      config_error("%s '%s': %s (ignored)\n", ctx, keystr, errbuf);
+
+    free(val.u.s); /* toml_string_in returns a heap copy */
+    added++;
+  }
+  return added;
+}
+
 static void parse_keybinds(toml_table_t *conf) {
   toml_table_t *keys = toml_table_in(conf, "keybinds");
   if (!keys || toml_table_nkval(keys) <= 0) {
@@ -1013,40 +1062,7 @@ static void parse_keybinds(toml_table_t *conf) {
 
   /* keybinding() is first-wins, so TOML binds must come BEFORE the defaults
    * to be able to override them: [TOML | defaults]. */
-  int added = 0;
-  for (int i = 0;; i++) {
-    const char *keystr = toml_key_in(keys, i);
-    if (!keystr)
-      break;
-
-    toml_datum_t val = toml_string_in(keys, keystr);
-    if (!val.ok)
-      continue;
-
-    Key *k = &new_keys[added];
-
-    char *kdup = strdup(keystr);
-    char *token = strtok(kdup, "+");
-    uint32_t mod = 0;
-    while (token) {
-      char *next = strtok(NULL, "+");
-      if (next) {
-        mod |= parse_modifiers(token);
-      } else {
-        k->keysym = parse_key(token);
-      }
-      token = next;
-    }
-    k->mod = mod;
-    free(kdup);
-
-    char errbuf[256];
-    if (action_parse(val.u.s, &k->func, &k->arg, errbuf, sizeof(errbuf)) < 0)
-      config_error("keybind '%s': %s (ignored)\n", keystr, errbuf);
-
-    free(val.u.s); /* toml_string_in returns a heap copy */
-    added++;
-  }
+  size_t added = parse_keys_table(keys, new_keys, (size_t)count, "keybind");
 
   /* Defaults trail the TOML binds; keybinding() is first-wins so TOML
    * entries shadow same-key defaults. */
@@ -1060,6 +1076,108 @@ static void parse_keybinds(toml_table_t *conf) {
 
   cfg.keys = new_keys;
   cfg.keys_count = added + default_keys_count;
+}
+
+/** Free every submap and its binds (submap keys are TOML-only arrays). */
+static void free_submaps(void) {
+  if (!cfg.submaps)
+    return;
+  for (size_t i = 0; i < cfg.submaps_count; i++) {
+    for (size_t k = 0; k < cfg.submaps[i].keys_count; k++)
+      action_free_arg(cfg.submaps[i].keys[k].func,
+                      &cfg.submaps[i].keys[k].arg);
+    free(cfg.submaps[i].keys);
+    free(cfg.submaps[i].name);
+  }
+  free(cfg.submaps);
+  cfg.submaps = NULL;
+  cfg.submaps_count = 0;
+}
+
+/**
+ * Parse [keybinds.<name>] submaps. `mouse` stays reserved for mousebinds.
+ *
+ * The active submap is preserved across reloads when its name still exists.
+ */
+static void parse_submaps(toml_table_t *conf) {
+  char *active_name =
+      cfg.active_submap ? strdup(cfg.active_submap->name) : NULL;
+  cfg.active_submap = NULL;
+  free_submaps();
+
+  toml_table_t *keys = toml_table_in(conf, "keybinds");
+  if (keys && toml_table_ntab(keys) > 0) {
+    int ntab = toml_table_ntab(keys);
+    Submap *subs = calloc((size_t)ntab, sizeof(Submap));
+    if (!subs) {
+      config_error("out of memory parsing [keybinds] submaps\n");
+    } else {
+      size_t added = 0;
+      for (int i = 0;; i++) {
+        const char *name = toml_key_in(keys, i);
+        if (!name)
+          break;
+        toml_table_t *tab = toml_table_in(keys, name);
+        if (!tab || strcmp(name, "mouse") == 0)
+          continue;
+
+        int count = toml_table_nkval(tab);
+        Submap *s = &subs[added];
+        s->name = strdup(name);
+        s->keys = calloc(count > 0 ? (size_t)count : 1, sizeof(Key));
+        if (!s->name || !s->keys) {
+          config_error("out of memory parsing submap '%s'\n", name);
+          free(s->name);
+          free(s->keys);
+          continue;
+        }
+        char ctx[128];
+        snprintf(ctx, sizeof(ctx), "submap '%s' key", name);
+        s->keys_count = parse_keys_table(tab, s->keys, (size_t)count, ctx);
+        added++;
+      }
+      cfg.submaps = subs;
+      cfg.submaps_count = added;
+    }
+  }
+
+  if (active_name) {
+    if (strcmp(active_name, "default") != 0) {
+      for (size_t i = 0; i < cfg.submaps_count; i++) {
+        if (strcmp(cfg.submaps[i].name, active_name) == 0) {
+          cfg.active_submap = &cfg.submaps[i];
+          break;
+        }
+      }
+    }
+    free(active_name);
+  }
+}
+
+/** Report `mode <name>` actions that point at a submap that does not exist. */
+static void validate_mode_key(const Key *k) {
+  if (k->func != setmode || !k->arg.v)
+    return;
+  const char *name = k->arg.v;
+  if (strcmp(name, "default") == 0)
+    return;
+  for (size_t i = 0; i < cfg.submaps_count; i++) {
+    if (strcmp(cfg.submaps[i].name, name) == 0)
+      return;
+  }
+  config_error("keybind: unknown submap '%s' (mode action ignored)\n", name);
+}
+
+static void validate_mode_targets(void) {
+  size_t toml_keys = cfg.keys_count > default_keys_count
+                         ? cfg.keys_count - default_keys_count
+                         : 0;
+  for (size_t i = 0; i < toml_keys; i++)
+    validate_mode_key(&cfg.keys[i]);
+  for (size_t s = 0; s < cfg.submaps_count; s++) {
+    for (size_t i = 0; i < cfg.submaps[s].keys_count; i++)
+      validate_mode_key(&cfg.submaps[s].keys[i]);
+  }
 }
 
 static uint32_t parse_mouse_button(const char *str) {
@@ -1599,6 +1717,8 @@ void config_cleanup(void) {
     free(cfg.keyboard.variant);
     free(cfg.keyboard.options);
 
+    cfg.active_submap = NULL;
+    free_submaps();
     free_toml_binds();
   }
 

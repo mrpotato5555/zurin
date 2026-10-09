@@ -814,6 +814,7 @@ void locksession(struct wl_listener *listener, void *data) {
   }
   lock = session_lock->data = ecalloc(1, sizeof(*lock));
   focusclient(NULL, 0);
+  input_reset_mode();
 
   lock->scene = wlr_scene_tree_create(layers[LyrBlock]);
   cur_lock = lock->lock = session_lock;

@@ -397,6 +397,13 @@ typedef struct {
   Arg arg;
 } Gesture;
 
+/** Named keybind submap ("mode"): while active, only its keys are matched. */
+typedef struct {
+  char *name;
+  Key *keys;
+  size_t keys_count;
+} Submap;
+
 typedef struct {
   const char *name;
   float scale;
@@ -470,6 +477,9 @@ typedef struct {
   size_t buttons_count;
   Gesture *gestures;
   size_t gestures_count;
+  Submap *submaps;
+  size_t submaps_count;
+  Submap *active_submap; /**< Non-NULL while a keybind submap is active */
   MonitorRule *monrules;
   size_t monrules_count;
   int sloppyfocus;
@@ -620,6 +630,10 @@ void resizeactive(const Arg *arg);
 void setopacity(const Arg *arg);
 /** Drop the focused window's opacity override */
 void resetopacity(const Arg *arg);
+/** Enter a keybind submap by name ("default" leaves the current one) */
+void setmode(const Arg *arg);
+/** Leave any active keybind submap and stop the pending key repeat */
+void input_reset_mode(void);
 /** Zoom/swap focused window to master */
 void zoom(const Arg *arg);
 /** Switch to a workspace/tag */

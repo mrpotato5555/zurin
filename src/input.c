@@ -469,12 +469,51 @@ void inputdevice(struct wl_listener *listener, void *data) {
   wlr_seat_set_capabilities(seat, caps);
 }
 
-/** Match keypress against configured keybindings */
+/** Leave any active submap and stop the pending key repeat. */
+void input_reset_mode(void) {
+  cfg.active_submap = NULL;
+  if (kb_group) {
+    kb_group->nsyms = 0;
+    wl_event_source_timer_update(kb_group->key_repeat_source, 0);
+  }
+}
+
+/** Keybind action: switch to a named submap ("default" leaves it). */
+void setmode(const Arg *arg) {
+  const char *name = (arg && arg->v) ? (const char *)arg->v : "default";
+
+  if (strcmp(name, "default") == 0) {
+    input_reset_mode();
+    return;
+  }
+
+  for (size_t i = 0; i < cfg.submaps_count; i++) {
+    if (strcmp(cfg.submaps[i].name, name) == 0) {
+      cfg.active_submap = &cfg.submaps[i];
+      if (kb_group) {
+        kb_group->nsyms = 0;
+        wl_event_source_timer_update(kb_group->key_repeat_source, 0);
+      }
+      return;
+    }
+  }
+  fprintf(stderr, "Zurin: unknown submap '%s' (mode ignored)\n", name);
+}
+
+/**
+ * Match keypress against configured keybindings.
+ *
+ * While a submap is active only its binds are considered; callers handle the
+ * fallback/blocking policy.
+ */
 static int keybinding(uint32_t mods, xkb_keysym_t sym) {
 
+  const Key *keys = cfg.active_submap ? cfg.active_submap->keys : cfg.keys;
+  size_t count =
+      cfg.active_submap ? cfg.active_submap->keys_count : cfg.keys_count;
   const Key *k;
 
-  for (k = cfg.keys; k < (cfg.keys + cfg.keys_count); k++) {
+  for (k = keys; k < (keys + count); k++) {
     if (CLEANMASK(mods) == CLEANMASK(k->mod) && k->func) {
       if (sym == k->keysym ||
           xkb_keysym_to_lower(sym) == xkb_keysym_to_lower(k->keysym)) {
@@ -526,6 +565,18 @@ void keypress(struct wl_listener *listener, void *data) {
 
     for (i = 0; i < nsyms; i++)
       handled = keybinding(mods, syms[i]) || handled;
+
+    if (cfg.active_submap && !handled) {
+      /* Submaps capture every key; an unbound Escape leaves the mode as a
+       * safety valve so a misconfigured submap cannot trap the keyboard. */
+      for (i = 0; i < nsyms; i++) {
+        if (syms[i] == XKB_KEY_Escape) {
+          input_reset_mode();
+          break;
+        }
+      }
+      handled = 1;
+    }
   }
 
   if (handled && group->wlr_group->keyboard.repeat_info.delay > 0) {
