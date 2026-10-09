@@ -525,6 +525,10 @@ int config_error_count(void);
 void config_reload(void);
 /** Reapply keyboard settings after reload */
 void config_reapply_keyboard(void);
+/** Reapply libinput settings to one device */
+void config_reapply_touchpad(struct libinput_device *device);
+/** Reapply [settings.input] to all tracked libinput devices */
+void input_reapply_settings(void);
 /** Reapply all runtime settings after config reload */
 void config_reapply_all(void);
 /** Free configuration resources */

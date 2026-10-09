@@ -74,6 +74,7 @@ static void parse_autostart(toml_table_t *conf);
 static void parse_monitors(toml_table_t *conf);
 static void parse_appearance(toml_table_t *conf);
 static void parse_keyboard(toml_table_t *conf);
+static void parse_input(toml_table_t *conf);
 static void parse_keybinds(toml_table_t *conf);
 static void parse_mousebinds(toml_table_t *conf);
 static void parse_gestures(toml_table_t *conf);
@@ -323,6 +324,8 @@ static void setup_defaults(void) {
 
   cfg.scroll_method = LIBINPUT_CONFIG_SCROLL_2FG;
   cfg.click_method = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS;
+  cfg.accel_profile = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+  cfg.accel_speed = 0.0;
   cfg.log_level = WLR_INFO;
 
   /* Record the default bind arrays so reloads can rebuild from scratch. */
@@ -531,6 +534,7 @@ int config_load(const char *path) {
   parse_monitors(conf);
   parse_appearance(conf);
   parse_keyboard(conf);
+  parse_input(conf);
   parse_keybinds(conf);
   parse_mousebinds(conf);
   parse_gestures(conf);
@@ -934,6 +938,62 @@ static void parse_keyboard(toml_table_t *conf) {
 
   cfg.repeat_rate = cfg.keyboard.repeat_rate;
   cfg.repeat_delay = cfg.keyboard.repeat_delay;
+}
+
+/**
+ * Parse [settings.input]. Only the options that are commonly tweaked are
+ * exposed; every other libinput option keeps its built-in default.
+ */
+static void parse_input(toml_table_t *conf) {
+  toml_table_t *settings = toml_table_in(conf, "settings");
+  if (!settings)
+    return;
+  toml_table_t *input = toml_table_in(settings, "input");
+  if (!input)
+    return;
+
+  static const char *const input_keys[] = {"natural_scroll", "accel_speed",
+                                           "accel_profile", "invert_buttons"};
+  warn_unknown_keys(input, "settings.input", input_keys, LENGTH(input_keys));
+
+  toml_datum_t natural = toml_bool_in(input, "natural_scroll");
+  if (natural.ok)
+    cfg.natural_scrolling = natural.u.b;
+
+  toml_datum_t speed = toml_double_in(input, "accel_speed");
+  if (!speed.ok) {
+    toml_datum_t si = toml_int_in(input, "accel_speed");
+    if (si.ok) {
+      speed.ok = 1;
+      speed.u.d = (double)si.u.i;
+    }
+  }
+  if (speed.ok) {
+    double v = speed.u.d;
+    if (v < -1.0 || v > 1.0) {
+      config_error("settings.input: accel_speed must be between -1.0 and 1.0 "
+                   "(clamped)\n");
+      v = v < -1.0 ? -1.0 : 1.0;
+    }
+    cfg.accel_speed = v;
+  }
+
+  toml_datum_t profile = toml_string_in(input, "accel_profile");
+  if (profile.ok) {
+    if (strcmp(profile.u.s, "adaptive") == 0)
+      cfg.accel_profile = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+    else if (strcmp(profile.u.s, "flat") == 0)
+      cfg.accel_profile = LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT;
+    else
+      config_error("settings.input: unknown accel_profile '%s' "
+                   "(adaptive|flat expected, ignored)\n",
+                   profile.u.s);
+    free(profile.u.s);
+  }
+
+  toml_datum_t invert = toml_bool_in(input, "invert_buttons");
+  if (invert.ok)
+    cfg.left_handed = invert.u.b;
 }
 
 static void parse_keybinds(toml_table_t *conf) {
@@ -1491,6 +1551,7 @@ void config_reapply_touchpad(struct libinput_device *device) {
 
 void config_reapply_all(void) {
   config_reapply_keyboard();
+  input_reapply_settings();
 
   cfg.borderpx = cfg.appearance.border_width;
   memcpy(cfg.focuscolor, cfg.appearance.active_border_color, sizeof(cfg.focuscolor));

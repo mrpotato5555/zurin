@@ -170,9 +170,37 @@ static void gesture_device_destroy(struct wl_listener *listener, void *data) {
   free(gd);
 }
 
+/* ========================================================================== */
+/*                        LIBINPUT DEVICE TRACKING                            */
+/* ========================================================================== */
+
+/** Tracked libinput devices so config reloads can reapply settings live. */
+struct InputDevice {
+  struct libinput_device *handle;
+  struct wl_list link;
+  struct wl_listener destroy;
+};
+
+static struct wl_list input_devices = {.next = &input_devices,
+                                       .prev = &input_devices};
+
+static void input_device_destroy(struct wl_listener *listener, void *data) {
+  struct InputDevice *dev = wl_container_of(listener, dev, destroy);
+  wl_list_remove(&dev->link);
+  wl_list_remove(&dev->destroy.link);
+  free(dev);
+}
+
+/** Reapply [settings.input] to every connected libinput device. */
+void input_reapply_settings(void) {
+  struct InputDevice *dev;
+  wl_list_for_each(dev, &input_devices, link)
+    config_reapply_touchpad(dev->handle);
+}
+
 /** Configure a pointer device with libinput settings */
 void createpointer(struct wlr_pointer *pointer) {
-  struct libinput_device *device;
+  struct libinput_device *device = NULL;
   if (wlr_input_device_is_libinput(&pointer->base) &&
       (device = wlr_libinput_get_device_handle(&pointer->base))) {
 
@@ -212,6 +240,15 @@ void createpointer(struct wlr_pointer *pointer) {
       libinput_device_config_accel_set_profile(device, cfg.accel_profile);
       libinput_device_config_accel_set_speed(device, cfg.accel_speed);
     }
+  }
+
+  /* Track libinput devices so config reloads can reapply settings. */
+  if (device) {
+    struct InputDevice *dev = ecalloc(1, sizeof(*dev));
+    dev->handle = device;
+    dev->destroy.notify = input_device_destroy;
+    wl_signal_add(&pointer->base.events.destroy, &dev->destroy);
+    wl_list_insert(&input_devices, &dev->link);
   }
 
   struct GestureDevice *gd = ecalloc(1, sizeof(*gd));
