@@ -40,8 +40,6 @@ install_manifest.txt
 compile_flags.txt
 
 
-# Docs
-docs/
 
 # Python caches
 __pycache__/
