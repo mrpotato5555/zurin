@@ -30,6 +30,9 @@ gaps_out = 10
 border_width = 2
 active_border_color = "0x005577ff"
 inactive_border_color = "0x444444ff"
+# Per-window opacity fallback (rules/actions can override per window)
+# active_opacity = 1.0
+# inactive_opacity = 0.95
 wallpaper = "~/.config/wallpaper.jpg"
 # 0 = fill (stretch), 1 = fit (contain), 2 = tile, 3 = center
 wallpaper_mode = 0
@@ -40,11 +43,22 @@ options = ""
 repeat_rate = 25
 repeat_delay = 600
 
+[settings.input]
+# Touchpad/mouse tweaks. Every other libinput option keeps its default.
+natural_scroll = false
+accel_speed = 0.0          # -1.0 .. 1.0
+accel_profile = "adaptive" # adaptive | flat
+invert_buttons = false     # swap left/right buttons (left-handed)
+
 [keybinds]
 # Format: "Modifier+Key" = "action [args]"
 # Modifiers: Super, Shift, Ctrl, Alt
 # Actions: spawn, kill, toggle_floating, fullscreen, quit, workspace,
-#          move_to_workspace, screenshot (region|window|output), chvt, setlayout
+#          move_to_workspace, view_next/view_prev, focusdir (left|right|up|down),
+#          swapwindow (left|right|up|down), resizeactive dx dy, setopacity,
+#          resetopacity, mode <submap>, screenshot (region|window|output),
+#          chvt, setlayout
+# Full reference: docs/actions.md
 
 "Super+Q" = "spawn menu"
 "Super+Tab" = "kill"
@@ -77,6 +91,29 @@ repeat_delay = 600
 "Super+Shift+9" = "move_to_workspace 9"
 "Super+Shift+0" = "move_to_workspace 10"
 
+# Directional focus/swap/resize (uncomment to enable)
+# "Super+Left"       = "focusdir left"
+# "Super+Right"      = "focusdir right"
+# "Super+Up"         = "focusdir up"
+# "Super+Down"       = "focusdir down"
+# "Super+Shift+Left" = "swapwindow left"
+# "Super+Shift+Right"= "swapwindow right"
+# "Super+Ctrl+Left"  = "resizeactive -20 0"
+# "Super+Ctrl+Right" = "resizeactive 20 0"
+# "Super+Ctrl+Up"    = "resizeactive 0 -20"
+# "Super+Ctrl+Down"  = "resizeactive 0 20"
+
+# Keybind submaps (modes). While a submap is active only its binds apply and
+# every other key is swallowed; an unbound Escape leaves the mode.
+# "Super+R" = "mode resize"
+#
+# [keybinds.resize]
+# "h" = "resizeactive -20 0"
+# "l" = "resizeactive 20 0"
+# "k" = "resizeactive 0 -20"
+# "j" = "resizeactive 0 20"
+# "Escape" = "mode default"
+
 
 [keybinds.mouse]
 # Mouse bindings for window manipulation
@@ -84,16 +121,23 @@ repeat_delay = 600
 "Super+Right" = "resize"
 
 [rules]
-# Window rules: match by app_id
-# Format: "app_id" = { floating = true/false, tags = N, monitor = N }
-# "firefox" = { floating = false }
-# "gimp" = { floating = true, tags = 3 }
+# Window rules: the key is an app_id substring; only the fields you set are
+# applied (tags accumulate across matching rules).
+# Fields: app_id/title (regex), floating, tags/workspace (1-10),
+#         monitor (name or index), size = [w,h], position = [x,y], center,
+#         opacity (0.0-1.0), border, gaps, fullscreen
+# Examples:
+# "firefox" = { workspace = 2, opacity = 0.95 }
+# "gimp"    = { floating = true, size = [1200, 800], center = true }
+# "kitty"   = { border = false, gaps = false }
+# "discord" = { monitor = "DP-1" }
 
 [gestures]
 # Touchpad gesture bindings
 # Format: "type:fingers:direction" = "action"
 # Types: swipe, pinch
 # Directions: up, down, left, right (swipe), in, out (pinch)
-# Actions: workspace N, toggle_floating, fullscreen, kill, screenshot
+# Actions: same as keybinds (workspace N, focusstack ±1, view_next/view_prev,
+#          toggle_floating, fullscreen, kill, screenshot, ...)
 "swipe:3:left" = "workspace 1"
 "swipe:3:right" = "workspace 2"
