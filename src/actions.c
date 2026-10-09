@@ -185,6 +185,19 @@ int action_parse(const char *line, void (**func)(const Arg *), Arg *arg,
     r->dy = dy;
     *func = resizeactive;
     arg->v = r;
+  } else if (strcmp(cmd, "setopacity") == 0) {
+    char *end = NULL;
+    double v = argstr ? strtod(argstr, &end) : 0.0;
+    if (!argstr || end == argstr || *end != '\0' || v < 0.0 || v > 1.0) {
+      snprintf(errbuf, errbuf_size,
+               "setopacity requires a value between 0.0 and 1.0");
+      free(buf);
+      return -1;
+    }
+    *func = setopacity;
+    arg->f = (float)v;
+  } else if (strcmp(cmd, "resetopacity") == 0) {
+    *func = resetopacity;
   } else if (strcmp(cmd, "zoom") == 0) {
     *func = zoom;
   } else if (strcmp(cmd, "view") == 0 || strcmp(cmd, "workspace") == 0) {

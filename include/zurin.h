@@ -612,6 +612,10 @@ void focusdir(const Arg *arg);
 void swapwindow(const Arg *arg);
 /** Grow/shrink the focused window by dx/dy pixels (keyboard resize) */
 void resizeactive(const Arg *arg);
+/** Override the focused window's opacity (arg->f, 0.0-1.0) */
+void setopacity(const Arg *arg);
+/** Drop the focused window's opacity override */
+void resetopacity(const Arg *arg);
 /** Zoom/swap focused window to master */
 void zoom(const Arg *arg);
 /** Switch to a workspace/tag */
@@ -651,6 +655,10 @@ void setlayout(const Arg *arg);
 
 /** Resize a client to the given geometry */
 void resize(Client *c, struct wlr_box geo, int interact);
+/** Apply the effective opacity for the given focus state. */
+void client_update_opacity(Client *c, int focused);
+/** Effective opacity (override or global active/inactive) */
+float client_effective_opacity(Client *c, int focused);
 /** Set client floating state */
 void setfloating(Client *c, int floating);
 /** Set client fullscreen state */

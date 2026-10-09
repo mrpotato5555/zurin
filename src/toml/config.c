@@ -822,14 +822,40 @@ static void parse_appearance(toml_table_t *conf) {
   }
 
   toml_datum_t opacity_active = toml_double_in(appearance, "active_opacity");
+  if (!opacity_active.ok) {
+    toml_datum_t oi = toml_int_in(appearance, "active_opacity");
+    if (oi.ok) {
+      opacity_active.ok = 1;
+      opacity_active.u.d = (double)oi.u.i;
+    }
+  }
   if (opacity_active.ok) {
-    cfg.appearance.active_opacity = (float)opacity_active.u.d;
+    double v = opacity_active.u.d;
+    if (v < 0.0 || v > 1.0) {
+      config_error("settings.appearance: active_opacity must be between 0.0 "
+                   "and 1.0 (clamped)\n");
+      v = v < 0.0 ? 0.0 : 1.0;
+    }
+    cfg.appearance.active_opacity = (float)v;
   }
 
   toml_datum_t opacity_inactive =
       toml_double_in(appearance, "inactive_opacity");
+  if (!opacity_inactive.ok) {
+    toml_datum_t oi = toml_int_in(appearance, "inactive_opacity");
+    if (oi.ok) {
+      opacity_inactive.ok = 1;
+      opacity_inactive.u.d = (double)oi.u.i;
+    }
+  }
   if (opacity_inactive.ok) {
-    cfg.appearance.inactive_opacity = (float)opacity_inactive.u.d;
+    double v = opacity_inactive.u.d;
+    if (v < 0.0 || v > 1.0) {
+      config_error("settings.appearance: inactive_opacity must be between 0.0 "
+                   "and 1.0 (clamped)\n");
+      v = v < 0.0 ? 0.0 : 1.0;
+    }
+    cfg.appearance.inactive_opacity = (float)v;
   }
 
   // Wallpaper

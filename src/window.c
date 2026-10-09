@@ -244,6 +244,45 @@ void client_set_opacity(Client *c, float opacity) {
   }
 }
 
+/**
+ * @brief Effective opacity of a client.
+ *
+ * A per-window override (rule or runtime action) wins over the global
+ * active/inactive values from [settings.appearance].
+ */
+float client_effective_opacity(Client *c, int focused) {
+  if (!c)
+    return 1.0f;
+  if (c->has_opacity)
+    return c->opacity;
+  return focused ? cfg.appearance.active_opacity
+                 : cfg.appearance.inactive_opacity;
+}
+
+/** Apply the effective opacity for the given focus state. */
+void client_update_opacity(Client *c, int focused) {
+  client_set_opacity(c, client_effective_opacity(c, focused));
+}
+
+/** Keybind action: override the focused window's opacity. */
+void setopacity(const Arg *arg) {
+  Client *sel = focustop(selmon);
+  if (!sel)
+    return;
+  sel->has_opacity = 1;
+  sel->opacity = arg->f;
+  client_set_opacity(sel, sel->opacity);
+}
+
+/** Keybind action: drop the focused window's opacity override. */
+void resetopacity(const Arg *arg) {
+  Client *sel = focustop(selmon);
+  if (!sel)
+    return;
+  sel->has_opacity = 0;
+  client_update_opacity(sel, 1);
+}
+
 /** Check for active idle inhibitors and update idle state */
 void checkidleinhibitor(struct wlr_surface *exclude) {
   int inhibited = 0, unused_lx, unused_ly;
@@ -533,7 +572,7 @@ void focusclient(Client *c, int lift) {
 
     if (!exclusive_focus && !seat->drag) {
       client_set_border_color(c, cfg.focuscolor);
-      client_set_opacity(c, cfg.appearance.active_opacity);
+      client_update_opacity(c, 1);
     }
   }
 
@@ -549,7 +588,7 @@ void focusclient(Client *c, int lift) {
     } else if (old_c && !client_is_unmanaged(old_c) &&
                (!c || !client_wants_focus(c))) {
       client_set_border_color(old_c, cfg.bordercolor);
-      client_set_opacity(old_c, cfg.appearance.inactive_opacity);
+      client_update_opacity(old_c, 0);
 
       client_activate_surface(old, 0);
     }
@@ -848,6 +887,7 @@ void mapnotify(struct wl_listener *listener, void *data) {
     wlr_scene_node_raise_to_top(&c->scene->node);
   } else {
     applyrules(c);
+    client_update_opacity(c, 0);
 
     /* Always arrange tiled clients on map; only add to the dwindle tree when
      * not already inserted (e.g. by rules at initial commit). */
