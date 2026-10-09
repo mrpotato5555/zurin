@@ -20,7 +20,8 @@ void print_help(const char *prog_name) {
   printf("  apps                          List configured applications\n");
   printf("  open <app_name>               Launch an application from config\n");
   printf("  close <id>                    Close specific window\n");
-  printf("  focus <id|next|prev|l|r|u|d>  Focus window or direction\n");
+  printf("  focus <id|next|prev|left|right|up|down>\n");
+  printf("                                Focus window or direction\n");
   printf("  show-focus                    Show details of focused window (JSON)\n");
   printf("  version                       Show compositor and protocol version\n");
   printf("  status                        Show runtime status (JSON)\n");
