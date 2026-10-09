@@ -476,6 +476,7 @@ void input_reset_mode(void) {
     kb_group->nsyms = 0;
     wl_event_source_timer_update(kb_group->key_repeat_source, 0);
   }
+  ipc_emit_mode("default");
 }
 
 /** Keybind action: switch to a named submap ("default" leaves it). */
@@ -494,6 +495,7 @@ void setmode(const Arg *arg) {
         kb_group->nsyms = 0;
         wl_event_source_timer_update(kb_group->key_repeat_source, 0);
       }
+      ipc_emit_mode(name);
       return;
     }
   }

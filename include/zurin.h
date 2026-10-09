@@ -425,6 +425,8 @@ typedef struct {
 typedef struct {
   int gaps_in;
   int gaps_out;
+  int gaps_in_saved;  /**< TOML values, restored by IPC `gaps reset` */
+  int gaps_out_saved;
   int border_width;
   float active_border_color[4];
   float inactive_border_color[4];
@@ -690,6 +692,15 @@ void arrange(Monitor *m);
 /** Print status to stdout (for status bars) */
 void printstatus(void);
 
+/* IPC event emission (no-op when no client is subscribed). */
+int ipc_has_subscribers(void);
+void ipc_emit_workspace(Monitor *m);
+void ipc_emit_client(const char *event, Client *c);
+void ipc_emit_close(Client *c);
+void ipc_emit_client_state(Client *c);
+void ipc_emit_mode(const char *name);
+void ipc_emit_monitor(const char *event, Monitor *m);
+
 int client_is_x11(Client *c);
 struct wlr_surface *client_surface(Client *c);
 int toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc,
@@ -819,6 +830,7 @@ void xytonode(double x, double y, struct wlr_surface **psurface, Client **pc,
               LayerSurface **pl, double *nx, double *ny);
 Monitor *xytomon(double x, double y);
 Monitor *dirtomon(enum wlr_direction dir);
+Monitor *monitor_by_name(const char *name);
 Client *focustop(Monitor *m);
 void arrangelayer(Monitor *m, struct wl_list *list, struct wlr_box *usable_area,
                   int exclusive);

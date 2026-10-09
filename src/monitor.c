@@ -89,6 +89,7 @@ void cleanupmon(struct wl_listener *listener, void *data) {
   closemon(m);
   wlr_scene_node_destroy(&m->fullscreen_bg->node);
   dwindle_free_monitor(m);
+  ipc_emit_monitor("monitor_removed", m);
   free(m);
 }
 
@@ -236,6 +237,8 @@ void createmon(struct wl_listener *listener, void *data) {
   wlr_output_layout_get_box(output_layout, wlr_output, &box);
   m->m = box;
   wlr_scene_output_set_position(m->scene_output, m->m.x, m->m.y);
+
+  ipc_emit_monitor("monitor_added", m);
 }
 
 Monitor *dirtomon(enum wlr_direction dir) {

@@ -30,7 +30,7 @@ void applybounds(Client *c, struct wlr_box *bbox) {
 }
 
 /** Find a monitor by output name (rules may use monitor = "DP-1"). */
-static Monitor *monitor_by_name(const char *name) {
+Monitor *monitor_by_name(const char *name) {
   Monitor *m;
   wl_list_for_each(m, &mons, link) {
     if (strcmp(m->wlr_output->name, name) == 0)
@@ -512,6 +512,7 @@ void destroylocksurface(struct wl_listener *listener, void *data) {
 void destroynotify(struct wl_listener *listener, void *data) {
 
   Client *c = wl_container_of(listener, c, destroy);
+  ipc_emit_close(c);
   wl_list_remove(&c->destroy.link);
   wl_list_remove(&c->set_title.link);
   wl_list_remove(&c->fullscreen.link);
@@ -606,6 +607,7 @@ void focusclient(Client *c, int lift) {
   client_notify_enter(client_surface(c), wlr_seat_get_keyboard(seat));
 
   client_activate_surface(client_surface(c), 1);
+  ipc_emit_client("client_focused", c);
 }
 
 /** Focus a different monitor (keybind action) */
@@ -907,6 +909,7 @@ void mapnotify(struct wl_listener *listener, void *data) {
     setfullscreen(c, 1);
 
   printstatus();
+  ipc_emit_client("client_opened", c);
 
 unset_fullscreen:
   m = c->mon ? c->mon : xytomon(c->geom.x, c->geom.y);
@@ -1134,6 +1137,7 @@ void setfloating(Client *c, int floating) {
                                               : LyrTile]);
   arrange(c->mon);
   printstatus();
+  ipc_emit_client_state(c);
 }
 
 /** Set fullscreen state for a client */
@@ -1155,6 +1159,7 @@ void setfullscreen(Client *c, int fullscreen) {
   }
   arrange(c->mon);
   printstatus();
+  ipc_emit_client_state(c);
 }
 
 /** Set or toggle the current layout (keybind action) */
@@ -1319,6 +1324,7 @@ void toggleview(const Arg *arg) {
   focusclient(focustop(selmon), 1);
   arrange(selmon);
   printstatus();
+  ipc_emit_workspace(selmon);
 }
 
 /** Handle session unlock */
@@ -1359,6 +1365,7 @@ void updatetitle(struct wl_listener *listener, void *data) {
   Client *c = wl_container_of(listener, c, set_title);
   if (c == focustop(c->mon))
     printstatus();
+  ipc_emit_client("client_title", c);
 }
 
 /** Handle urgency hint from client */
@@ -1371,6 +1378,7 @@ void urgent(struct wl_listener *listener, void *data) {
 
   c->isurgent = 1;
   printstatus();
+  ipc_emit_client("client_urgent", c);
 
   if (client_surface(c)->mapped)
     client_set_border_color(c, cfg.urgentcolor);
@@ -1386,6 +1394,7 @@ void view(const Arg *arg) {
   focusclient(focustop(selmon), 1);
   arrange(selmon);
   printstatus();
+  ipc_emit_workspace(selmon);
 }
 
 void view_next(const Arg *arg) {

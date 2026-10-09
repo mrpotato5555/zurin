@@ -878,6 +878,10 @@ static void parse_appearance(toml_table_t *conf) {
   if (wpm.ok) {
     cfg.appearance.wallpaper_mode = (int)wpm.u.i;
   }
+
+  /* Snapshot the TOML gaps so IPC `gaps reset` can restore them. */
+  cfg.appearance.gaps_in_saved = cfg.appearance.gaps_in;
+  cfg.appearance.gaps_out_saved = cfg.appearance.gaps_out;
 }
 
 static void parse_keyboard(toml_table_t *conf) {

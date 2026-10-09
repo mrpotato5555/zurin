@@ -2,6 +2,7 @@
 
 #include "ipc.h"
 #include "zurin.h"
+#include "screenshot.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -17,6 +18,23 @@
 
 #define IPC_TIMEOUT_MS 5000 /**< Per-client read/write timeout */
 #define IPC_MAX_REPLY (1024 * 1024) /**< Upper bound for a generated reply */
+
+/** Protocol version reported by `version`/`status` (bumped on breaking
+ *  command or event changes). */
+#define IPC_PROTOCOL_VERSION 2
+
+/** Event classes selectable by `subscribe <event...>`. */
+enum {
+  IPC_EV_WORKSPACE = 1u << 0,
+  IPC_EV_FOCUS = 1u << 1,
+  IPC_EV_OPEN = 1u << 2,
+  IPC_EV_CLOSE = 1u << 3,
+  IPC_EV_TITLE = 1u << 4,
+  IPC_EV_URGENT = 1u << 5,
+  IPC_EV_STATE = 1u << 6,
+  IPC_EV_MODE = 1u << 7,
+  IPC_EV_MONITOR = 1u << 8,
+};
 
 static int socket_fd = -1;
 static struct wl_event_source *event_source = NULL;
@@ -41,9 +59,13 @@ typedef struct IpcClient {
   char *reply;                  /**< Accumulated reply (malloc'd) */
   size_t reply_len;             /**< Total reply bytes */
   size_t reply_sent;            /**< Bytes already written to the socket */
+  int subscribed;               /**< 1 = streaming events, connection stays open */
+  uint32_t events_filter;       /**< Event bitmask; 0 = all events */
 } IpcClient;
 
 static char *apps_cache = NULL;
+/** Number of clients with `subscribed` set (fast broadcast short-circuit). */
+static size_t subscriber_count = 0;
 
 static int ipc_handle_connection(int fd, uint32_t mask, void *data);
 static int ipc_client_read(int fd, uint32_t mask, void *data);
@@ -54,6 +76,7 @@ static void ipc_client_free(IpcClient *c);
 static void ipc_client_start_write(IpcClient *c);
 static int ipc_client_append_reply(IpcClient *c, const char *data);
 static void ipc_process_command(IpcClient *c);
+static void ipc_broadcast(uint32_t type, const char *json);
 
 void ipc_invalidate_apps_cache(void) {
   free(apps_cache);
@@ -116,6 +139,18 @@ static void cmd_open(int fd, char *args);
 static void cmd_close(int fd, char *args);
 static void cmd_focus(int fd, char *args);
 static void cmd_show_focus(int fd);
+static void cmd_version(int fd);
+static void cmd_status(int fd);
+static void cmd_get(int fd, char *args);
+static void cmd_dispatch(int fd, char *args);
+static void cmd_spawn(int fd, char *args);
+static void cmd_reload(int fd);
+static void cmd_gaps(int fd, char *args);
+static void cmd_opacity(int fd, char *args);
+static void cmd_move(int fd, char *args);
+static void cmd_monitor(int fd, char *args);
+static void cmd_screenshot(int fd, char *args);
+static void cmd_subscribe(IpcClient *c, char *args);
 
 /* ========================================================================== */
 /*                           CLIENT I/O MACHINERY                              */
@@ -252,6 +287,133 @@ static void ipc_send(int fd, const char *data) {
     ipc_client_append_reply(c, data);
 }
 
+/* ========================================================================== */
+/*                            EVENT BROADCASTING                              */
+/* ========================================================================== */
+
+int ipc_has_subscribers(void) { return subscriber_count > 0; }
+
+/** Queue one JSON event line to every matching subscriber. */
+static void ipc_broadcast(uint32_t type, const char *json) {
+  if (subscriber_count == 0)
+    return;
+
+  IpcClient *c, *tmp;
+  wl_list_for_each_safe(c, tmp, &ipc_clients, link) {
+    if (!c->subscribed)
+      continue;
+    if (c->events_filter && !(c->events_filter & type))
+      continue;
+    if (ipc_client_append_reply(c, json) < 0 ||
+        ipc_client_append_reply(c, "\n") < 0) {
+      ipc_client_free(c);
+      continue;
+    }
+    if (c->reading)
+      ipc_client_start_write(c);
+  }
+}
+
+/** Map an event name to its subscribe filter bit. */
+static uint32_t event_type_for(const char *event) {
+  if (strcmp(event, "client_focused") == 0)
+    return IPC_EV_FOCUS;
+  if (strcmp(event, "client_opened") == 0)
+    return IPC_EV_OPEN;
+  if (strcmp(event, "client_closed") == 0)
+    return IPC_EV_CLOSE;
+  if (strcmp(event, "client_title") == 0)
+    return IPC_EV_TITLE;
+  if (strcmp(event, "client_urgent") == 0)
+    return IPC_EV_URGENT;
+  return 0;
+}
+
+void ipc_emit_workspace(Monitor *m) {
+  if (!ipc_has_subscribers() || !m)
+    return;
+  uint32_t tags = m->tagset[m->seltags];
+  int ws = 0;
+  for (int i = 0; i < TAGCOUNT; i++) {
+    if (tags & (1u << i)) {
+      ws = i + 1;
+      break;
+    }
+  }
+  char *obj = ipc_asprintf(
+      "{\"event\":\"workspace_changed\",\"monitor\":\"%s\",\"workspace\":%d}",
+      m->wlr_output->name, ws);
+  if (obj) {
+    ipc_broadcast(IPC_EV_WORKSPACE, obj);
+    free(obj);
+  }
+}
+
+void ipc_emit_client(const char *event, Client *c) {
+  uint32_t type = event_type_for(event);
+  if (!type || !ipc_has_subscribers() || !c)
+    return;
+  char *etitle = json_escape(client_get_title(c));
+  char *eappid = json_escape(client_get_appid(c));
+  char *obj = ipc_asprintf(
+      "{\"event\":\"%s\",\"id\":\"0x%lx\",\"title\":\"%s\",\"appid\":\"%s\"}",
+      event, (unsigned long)c, etitle ? etitle : "", eappid ? eappid : "");
+  free(etitle);
+  free(eappid);
+  if (obj) {
+    ipc_broadcast(type, obj);
+    free(obj);
+  }
+}
+
+void ipc_emit_close(Client *c) {
+  if (!ipc_has_subscribers() || !c)
+    return;
+  /* Only the pointer id: titles may already be gone during destruction. */
+  char *obj = ipc_asprintf("{\"event\":\"client_closed\",\"id\":\"0x%lx\"}",
+                           (unsigned long)c);
+  if (obj) {
+    ipc_broadcast(IPC_EV_CLOSE, obj);
+    free(obj);
+  }
+}
+
+void ipc_emit_client_state(Client *c) {
+  if (!ipc_has_subscribers() || !c)
+    return;
+  char *obj = ipc_asprintf(
+      "{\"event\":\"client_state\",\"id\":\"0x%lx\",\"floating\":%s,"
+      "\"fullscreen\":%s}",
+      (unsigned long)c, c->isfloating ? "true" : "false",
+      c->isfullscreen ? "true" : "false");
+  if (obj) {
+    ipc_broadcast(IPC_EV_STATE, obj);
+    free(obj);
+  }
+}
+
+void ipc_emit_mode(const char *name) {
+  if (!ipc_has_subscribers())
+    return;
+  char *obj = ipc_asprintf("{\"event\":\"mode_changed\",\"mode\":\"%s\"}",
+                           name ? name : "default");
+  if (obj) {
+    ipc_broadcast(IPC_EV_MODE, obj);
+    free(obj);
+  }
+}
+
+void ipc_emit_monitor(const char *event, Monitor *m) {
+  if (!ipc_has_subscribers() || !m)
+    return;
+  char *obj = ipc_asprintf("{\"event\":\"%s\",\"name\":\"%s\"}", event,
+                           m->wlr_output->name);
+  if (obj) {
+    ipc_broadcast(IPC_EV_MONITOR, obj);
+    free(obj);
+  }
+}
+
 /** Free a client: remove event sources, close the socket, free memory. */
 static void ipc_client_free(IpcClient *c) {
   if (c->src) {
@@ -266,9 +428,33 @@ static void ipc_client_free(IpcClient *c) {
     close(c->fd);
     c->fd = -1;
   }
+  if (c->subscribed && subscriber_count > 0)
+    subscriber_count--;
   wl_list_remove(&c->link);
   free(c->reply);
   free(c);
+}
+
+/**
+ * @brief Return a subscribed client to idle after its reply drained.
+ *
+ * Subscribers keep their connection open: once the pending events are sent,
+ * the socket goes back to READABLE (to notice EOF) with no timeout.
+ */
+static void ipc_client_subscriber_idle(IpcClient *c) {
+  free(c->reply);
+  c->reply = NULL;
+  c->reply_len = 0;
+  c->reply_sent = 0;
+  c->reading = 1;
+  if (c->src) {
+    wl_event_source_remove(c->src);
+    c->src = NULL;
+  }
+  c->src = wl_event_loop_add_fd(ipc_loop, c->fd, WL_EVENT_READABLE,
+                                ipc_client_read, c);
+  if (!c->src)
+    ipc_client_free(c);
 }
 
 /**
@@ -298,6 +484,10 @@ static void ipc_client_flush(IpcClient *c) {
     }
     c->reply_sent += (size_t)n;
   }
+  if (c->subscribed) {
+    ipc_client_subscriber_idle(c);
+    return;
+  }
   ipc_client_free(c);
 }
 
@@ -316,9 +506,14 @@ static void ipc_client_start_write(IpcClient *c) {
     return;
   }
 
-  /* Re-arm the timeout: the peer must drain the reply within 5s. */
-  if (c->timer)
-    wl_event_source_timer_update(c->timer, IPC_TIMEOUT_MS);
+  /* Re-arm the timeout: the peer must drain the reply within 5s. Subscribers
+   * stay connected indefinitely, so their timer stays disabled. */
+  if (c->timer) {
+    if (c->subscribed)
+      wl_event_source_timer_update(c->timer, 0);
+    else
+      wl_event_source_timer_update(c->timer, IPC_TIMEOUT_MS);
+  }
 
   ipc_client_flush(c);
 }
@@ -343,6 +538,8 @@ static int ipc_client_write(int fd, uint32_t mask, void *data) {
 /** One-shot 5s timer: covers both a stalled request and an undrained reply. */
 static int ipc_client_timeout(void *data) {
   IpcClient *c = data;
+  if (c->subscribed)
+    return 0; /* streaming clients have no idle timeout */
   if (c->reading) {
     ipc_client_append_reply(c, "ERR: timeout\n");
     ipc_client_start_write(c);
@@ -623,11 +820,22 @@ static void ipc_process_command(IpcClient *c) {
   if (strcmp(cmd, "workspaces") == 0) {
     cmd_workspaces(fd);
   } else if (strcmp(cmd, "workspace") == 0) {
-    // Handle "workspace list" and "workspace set N"
+    // Handle "workspace list", "workspace set N", "workspace next|prev"
     if (!args) {
-      ipc_send(fd, "ERR: usage: workspace list | workspace set N\n");
+      ipc_send(fd, "ERR: usage: workspace list | set N | next | prev\n");
     } else if (strcmp(args, "list") == 0) {
       cmd_workspaces(fd);
+    } else if (strcmp(args, "next") == 0 || strcmp(args, "prev") == 0) {
+      if (locked) {
+        ipc_send(fd, "ERR: locked\n");
+      } else {
+        Arg a = {0};
+        if (args[0] == 'n')
+          view_next(&a);
+        else
+          view_prev(&a);
+        ipc_send(fd, "OK\n");
+      }
     } else if (strncmp(args, "set ", 4) == 0) {
       if (locked) {
         ipc_send(fd, "ERR: locked\n");
@@ -668,6 +876,62 @@ static void ipc_process_command(IpcClient *c) {
     }
   } else if (strcmp(cmd, "show-focus") == 0) {
     cmd_show_focus(fd);
+  } else if (strcmp(cmd, "version") == 0) {
+    cmd_version(fd);
+  } else if (strcmp(cmd, "status") == 0) {
+    cmd_status(fd);
+  } else if (strcmp(cmd, "get") == 0) {
+    cmd_get(fd, args);
+  } else if (strcmp(cmd, "dispatch") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_dispatch(fd, args);
+    }
+  } else if (strcmp(cmd, "spawn") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_spawn(fd, args);
+    }
+  } else if (strcmp(cmd, "reload") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_reload(fd);
+    }
+  } else if (strcmp(cmd, "gaps") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_gaps(fd, args);
+    }
+  } else if (strcmp(cmd, "opacity") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_opacity(fd, args);
+    }
+  } else if (strcmp(cmd, "move") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_move(fd, args);
+    }
+  } else if (strcmp(cmd, "monitor") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_monitor(fd, args);
+    }
+  } else if (strcmp(cmd, "screenshot") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_screenshot(fd, args);
+    }
+  } else if (strcmp(cmd, "subscribe") == 0) {
+    cmd_subscribe(c, args);
   } else {
     ipc_send(fd, "ERR: unknown command\n");
   }
@@ -805,6 +1069,27 @@ static void cmd_apps(int fd) {
     ipc_send(fd, "[]\n");
 }
 
+/** Detach and run a shell command (used by `open` and `spawn`). */
+static void ipc_spawn_command(const char *cmd) {
+  if (!cmd || !*cmd)
+    return;
+  pid_t pid = fork();
+  if (pid == 0) {
+    if (fork() == 0) {
+      setsid();
+      int max_fd = sysconf(_SC_OPEN_MAX);
+      for (int i = 3; i < max_fd; i++)
+        close(i);
+      dup2(STDERR_FILENO, STDOUT_FILENO);
+      execl("/bin/sh", "/bin/sh", "-c", cmd, NULL);
+      _exit(1);
+    }
+    _exit(0);
+  } else if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+}
+
 static void cmd_open(int fd, char *args) {
   if (!args) {
     ipc_send(fd, "ERR: missing app name\n");
@@ -824,33 +1109,7 @@ static void cmd_open(int fd, char *args) {
     return;
   }
 
-  // Double-fork pattern to completely detach child process
-  pid_t pid = fork();
-  if (pid == 0) {
-    // First child - fork again and exit immediately
-    if (fork() == 0) {
-      // Grandchild - this is the actual process that will run the command
-      setsid();
-
-      // Close all file descriptors except stdin/stdout/stderr
-      int max_fd = sysconf(_SC_OPEN_MAX);
-      for (int i = 3; i < max_fd; i++) {
-        close(i);
-      }
-
-      // Redirect stdout to stderr
-      dup2(STDERR_FILENO, STDOUT_FILENO);
-
-      execl("/bin/sh", "/bin/sh", "-c", cmd_to_run, NULL);
-      _exit(1);
-    }
-    // First child exits immediately, orphaning grandchild
-    _exit(0);
-  } else if (pid > 0) {
-    // Parent - wait for first child to exit (fast)
-    waitpid(pid, NULL, 0);
-  }
-
+  ipc_spawn_command(cmd_to_run);
   ipc_send(fd, "OK\n");
 }
 
@@ -876,6 +1135,19 @@ static void cmd_focus(int fd, char *args) {
   } else if (strcmp(args, "prev") == 0) {
     Arg a = {.i = -1};
     focusstack(&a);
+    ipc_send(fd, "OK\n");
+  } else if (strcmp(args, "left") == 0 || strcmp(args, "right") == 0 ||
+             strcmp(args, "up") == 0 || strcmp(args, "down") == 0) {
+    Arg a = {.i = 0};
+    if (args[0] == 'l')
+      a.i = WLR_DIRECTION_LEFT;
+    else if (args[0] == 'r')
+      a.i = WLR_DIRECTION_RIGHT;
+    else if (args[0] == 'u')
+      a.i = WLR_DIRECTION_UP;
+    else
+      a.i = WLR_DIRECTION_DOWN;
+    focusdir(&a);
     ipc_send(fd, "OK\n");
   } else {
     Client *c = ipc_find_client(args);
@@ -923,4 +1195,305 @@ static void cmd_show_focus(int fd) {
   } else {
     ipc_send(fd, "{}\n");
   }
+}
+
+/* ========================================================================== */
+/*                        DYNAMIC CONTROL COMMANDS                            */
+/* ========================================================================== */
+
+static void cmd_version(int fd) {
+  char buf[128];
+  snprintf(buf, sizeof(buf), "{\"version\":\"%s\",\"protocol\":%d}\n", VERSION,
+           IPC_PROTOCOL_VERSION);
+  ipc_send(fd, buf);
+}
+
+static void cmd_status(int fd) {
+  char *econf = json_escape(cfg.config_path ? cfg.config_path : "");
+  char *buf = ipc_asprintf(
+      "{\"version\":\"%s\",\"protocol\":%d,\"mode\":\"%s\",\"layout\":\"%s\","
+      "\"gaps\":{\"in\":%d,\"out\":%d},\"border\":%d,\"config\":\"%s\","
+      "\"monitors\":%d,\"clients\":%d}\n",
+      VERSION, IPC_PROTOCOL_VERSION,
+      cfg.active_submap ? cfg.active_submap->name : "default",
+      (selmon && selmon->lt[selmon->sellt]) ? selmon->lt[selmon->sellt]->symbol
+                                            : "",
+      cfg.appearance.gaps_in, cfg.appearance.gaps_out, (int)cfg.borderpx,
+      econf ? econf : "", wl_list_length(&mons), wl_list_length(&clients));
+  free(econf);
+  if (buf) {
+    ipc_send(fd, buf);
+    free(buf);
+  } else {
+    ipc_send(fd, "{}\n");
+  }
+}
+
+static void cmd_get(int fd, char *args) {
+  char *key = args ? strtok(args, " ") : NULL;
+  char *rest = strtok(NULL, "");
+  if (!key) {
+    ipc_send(fd, "ERR: usage: get mode|gaps|layout|border|opacity [id]\n");
+    return;
+  }
+
+  char *buf = NULL;
+  if (strcmp(key, "mode") == 0) {
+    buf = ipc_asprintf("{\"mode\":\"%s\"}\n",
+                       cfg.active_submap ? cfg.active_submap->name : "default");
+  } else if (strcmp(key, "gaps") == 0) {
+    buf = ipc_asprintf("{\"in\":%d,\"out\":%d}\n", cfg.appearance.gaps_in,
+                       cfg.appearance.gaps_out);
+  } else if (strcmp(key, "layout") == 0) {
+    buf = ipc_asprintf("{\"layout\":\"%s\"}\n",
+                       (selmon && selmon->lt[selmon->sellt])
+                           ? selmon->lt[selmon->sellt]->symbol
+                           : "");
+  } else if (strcmp(key, "border") == 0) {
+    buf = ipc_asprintf("{\"border\":%d}\n", (int)cfg.borderpx);
+  } else if (strcmp(key, "opacity") == 0) {
+    Client *c = (!rest || strcmp(rest, "active") == 0) ? focustop(selmon)
+                                                       : ipc_find_client(rest);
+    if (!c) {
+      ipc_send(fd, "ERR: client not found\n");
+      return;
+    }
+    buf = ipc_asprintf(
+        "{\"id\":\"0x%lx\",\"opacity\":%.3f,\"override\":%s}\n",
+        (unsigned long)c,
+        client_effective_opacity(c, c == focustop(c->mon)),
+        c->has_opacity ? "true" : "false");
+  } else {
+    ipc_send(fd, "ERR: unknown key\n");
+    return;
+  }
+
+  if (buf) {
+    ipc_send(fd, buf);
+    free(buf);
+  }
+}
+
+static void cmd_dispatch(int fd, char *args) {
+  if (!args || !*args) {
+    ipc_send(fd, "ERR: usage: dispatch <action> [args]\n");
+    return;
+  }
+
+  void (*func)(const Arg *) = NULL;
+  Arg arg;
+  char errbuf[256];
+  if (action_parse(args, &func, &arg, errbuf, sizeof(errbuf)) < 0) {
+    char *msg = ipc_asprintf("ERR: %s\n", errbuf);
+    if (msg) {
+      ipc_send(fd, msg);
+      free(msg);
+    } else {
+      ipc_send(fd, "ERR: bad action\n");
+    }
+    return;
+  }
+
+  if (func)
+    func(&arg);
+  action_free_arg(func, &arg);
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_spawn(int fd, char *args) {
+  if (!args || !*args) {
+    ipc_send(fd, "ERR: usage: spawn <command>\n");
+    return;
+  }
+  ipc_spawn_command(args);
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_reload(int fd) {
+  if (config_load(cfg.config_path) < 0) {
+    ipc_send(fd, "ERR: config reload failed (see log)\n");
+    return;
+  }
+  config_reapply_all();
+  reload_wallpaper();
+  printstatus();
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_gaps(int fd, char *args) {
+  if (!args) {
+    ipc_send(fd, "ERR: usage: gaps set <in> <out> | gaps reset\n");
+    return;
+  }
+  if (strcmp(args, "reset") == 0) {
+    cfg.appearance.gaps_in = cfg.appearance.gaps_in_saved;
+    cfg.appearance.gaps_out = cfg.appearance.gaps_out_saved;
+  } else {
+    int in = 0, out = 0;
+    if (sscanf(args, "set %d %d", &in, &out) != 2 || in < 0 || out < 0) {
+      ipc_send(fd, "ERR: usage: gaps set <in> <out> | gaps reset\n");
+      return;
+    }
+    cfg.appearance.gaps_in = in;
+    cfg.appearance.gaps_out = out;
+  }
+
+  Monitor *m;
+  wl_list_for_each(m, &mons, link)
+    arrange(m);
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_opacity(int fd, char *args) {
+  if (!args) {
+    ipc_send(fd, "ERR: usage: opacity <id|active> <0.0-1.0> | opacity reset <id>\n");
+    return;
+  }
+
+  char *target = strtok(args, " ");
+  char *value = strtok(NULL, "");
+  int reset = 0;
+  if (target && strcmp(target, "reset") == 0) {
+    reset = 1;
+    target = value;
+    value = NULL;
+  }
+  if (!target) {
+    ipc_send(fd, "ERR: usage: opacity <id|active> <0.0-1.0> | opacity reset <id>\n");
+    return;
+  }
+
+  Client *c = strcmp(target, "active") == 0 ? focustop(selmon)
+                                            : ipc_find_client(target);
+  if (!c) {
+    ipc_send(fd, "ERR: client not found\n");
+    return;
+  }
+
+  if (reset) {
+    c->has_opacity = 0;
+  } else {
+    char *end = NULL;
+    double v = value ? strtod(value, &end) : -1.0;
+    if (!value || end == value || *end != '\0' || v < 0.0 || v > 1.0) {
+      ipc_send(fd, "ERR: opacity value must be between 0.0 and 1.0\n");
+      return;
+    }
+    c->has_opacity = 1;
+    c->opacity = (float)v;
+  }
+  client_update_opacity(c, c == focustop(c->mon));
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_move(int fd, char *args) {
+  char *id = args ? strtok(args, " ") : NULL;
+  char *monname = strtok(NULL, "");
+  if (!id || !monname) {
+    ipc_send(fd, "ERR: usage: move <id> <monitor>\n");
+    return;
+  }
+
+  Client *c = ipc_find_client(id);
+  if (!c) {
+    ipc_send(fd, "ERR: client not found\n");
+    return;
+  }
+  Monitor *m = monitor_by_name(monname);
+  if (!m) {
+    ipc_send(fd, "ERR: monitor not found\n");
+    return;
+  }
+  setmon(c, m, 0);
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_monitor(int fd, char *args) {
+  if (!args || strncmp(args, "focus ", 6) != 0) {
+    ipc_send(fd, "ERR: usage: monitor focus <name>\n");
+    return;
+  }
+  Monitor *m = monitor_by_name(args + 6);
+  if (!m) {
+    ipc_send(fd, "ERR: monitor not found\n");
+    return;
+  }
+  selmon = m;
+  focusclient(focustop(m), 1);
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_screenshot(int fd, char *args) {
+  int mode;
+  if (args && strcmp(args, "region") == 0)
+    mode = SCREENSHOT_REGION;
+  else if (args && strcmp(args, "window") == 0)
+    mode = SCREENSHOT_WINDOW;
+  else if (args && strcmp(args, "output") == 0)
+    mode = SCREENSHOT_OUTPUT;
+  else {
+    ipc_send(fd, "ERR: usage: screenshot region|window|output\n");
+    return;
+  }
+  Arg a = {.i = mode};
+  screenshot_take(&a);
+  ipc_send(fd, "OK\n");
+}
+
+/** Map a subscribe filter name to its bit. `all` maps to 0 (no filter). */
+static int event_bit(const char *name, uint32_t *bit) {
+  if (strcmp(name, "all") == 0)
+    *bit = 0;
+  else if (strcmp(name, "workspace") == 0)
+    *bit = IPC_EV_WORKSPACE;
+  else if (strcmp(name, "focus") == 0)
+    *bit = IPC_EV_FOCUS;
+  else if (strcmp(name, "open") == 0)
+    *bit = IPC_EV_OPEN;
+  else if (strcmp(name, "close") == 0)
+    *bit = IPC_EV_CLOSE;
+  else if (strcmp(name, "title") == 0)
+    *bit = IPC_EV_TITLE;
+  else if (strcmp(name, "urgent") == 0)
+    *bit = IPC_EV_URGENT;
+  else if (strcmp(name, "state") == 0)
+    *bit = IPC_EV_STATE;
+  else if (strcmp(name, "mode") == 0)
+    *bit = IPC_EV_MODE;
+  else if (strcmp(name, "monitor") == 0)
+    *bit = IPC_EV_MONITOR;
+  else
+    return -1;
+  return 0;
+}
+
+static void cmd_subscribe(IpcClient *c, char *args) {
+  uint32_t filter = 0;
+  if (args && *args) {
+    char *tok = strtok(args, ", ");
+    while (tok) {
+      uint32_t bit;
+      if (event_bit(tok, &bit) < 0) {
+        char *msg = ipc_asprintf("ERR: unknown event '%s'\n", tok);
+        if (msg) {
+          ipc_send(c->fd, msg);
+          free(msg);
+        } else {
+          ipc_send(c->fd, "ERR: bad event\n");
+        }
+        return;
+      }
+      filter |= bit;
+      tok = strtok(NULL, ", ");
+    }
+  }
+
+  if (!c->subscribed) {
+    c->subscribed = 1;
+    subscriber_count++;
+  }
+  c->events_filter = filter;
+  if (c->timer)
+    wl_event_source_timer_update(c->timer, 0);
+  ipc_send(c->fd, "OK subscribed\n");
 }

@@ -13,14 +13,29 @@ void print_help(const char *prog_name) {
   printf("Options:\n");
   printf("  -h, --help    Show this help message\n\n");
   printf("Commands:\n");
-  printf("  workspaces              List active workspaces\n");
-  printf("  monitors                List connected monitors\n");
-  printf("  clients                 List open windows\n");
-  printf("  apps                    List configured applications\n");
-  printf("  open <app_name>         Launch an application from config\n");
-  printf("  close <id>              Close specific window\n");
-  printf("  focus <id|next|prev>    Focus window or direction\n");
-  printf("  show-focus              Show details of focused window (JSON)\n");
+  printf("  workspaces                    List active workspaces\n");
+  printf("  workspace set <n>             Switch workspace (or next|prev)\n");
+  printf("  monitors                      List connected monitors\n");
+  printf("  clients                       List open windows\n");
+  printf("  apps                          List configured applications\n");
+  printf("  open <app_name>               Launch an application from config\n");
+  printf("  close <id>                    Close specific window\n");
+  printf("  focus <id|next|prev|l|r|u|d>  Focus window or direction\n");
+  printf("  show-focus                    Show details of focused window (JSON)\n");
+  printf("  version                       Show compositor and protocol version\n");
+  printf("  status                        Show runtime status (JSON)\n");
+  printf("  get <mode|gaps|layout|border|opacity> [id]\n");
+  printf("                                Query one runtime value (JSON)\n");
+  printf("  dispatch <action> [args...]   Run any keybind action\n");
+  printf("  spawn <command>               Run a shell command detached\n");
+  printf("  reload                        Reload the TOML config\n");
+  printf("  gaps set <in> <out>|reset     Change gaps at runtime\n");
+  printf("  opacity <id|active> <v>       Set window opacity (reset <id> too)\n");
+  printf("  move <id> <monitor>           Move a window to another monitor\n");
+  printf("  monitor focus <name>          Focus a monitor by output name\n");
+  printf("  screenshot region|window|output\n");
+  printf("  subscribe [event...]          Stream events (workspace focus open\n");
+  printf("                                close title urgent state mode monitor)\n");
 }
 
 int main(int argc, char *argv[]) {
@@ -107,6 +122,28 @@ int main(int argc, char *argv[]) {
       return 1;
     }
     sent += (size_t)n;
+  }
+
+  // `subscribe` keeps the connection open: stream events to stdout as they
+  // arrive instead of buffering until EOF.
+  if (strcmp(argv[1], "subscribe") == 0) {
+    char buf[4096];
+    for (;;) {
+      ssize_t n = read(sock_fd, buf, sizeof(buf));
+      if (n == 0)
+        break; // server closed
+      if (n < 0) {
+        if (errno == EINTR)
+          continue;
+        perror("read");
+        close(sock_fd);
+        return 1;
+      }
+      fwrite(buf, 1, (size_t)n, stdout);
+      fflush(stdout);
+    }
+    close(sock_fd);
+    return 0;
   }
 
   // Read response until EOF; large replies may exceed a single read.
