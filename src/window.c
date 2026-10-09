@@ -264,6 +264,15 @@ void client_update_opacity(Client *c, int focused) {
   client_set_opacity(c, client_effective_opacity(c, focused));
 }
 
+/** Reapply the effective opacity to every mapped client (config reload). */
+void clients_reapply_opacity(void) {
+  Client *c;
+  wl_list_for_each(c, &clients, link) {
+    if (c->scene)
+      client_update_opacity(c, c == focustop(c->mon));
+  }
+}
+
 /** Keybind action: override the focused window's opacity. */
 void setopacity(const Arg *arg) {
   Client *sel = focustop(selmon);
@@ -513,6 +522,10 @@ void destroynotify(struct wl_listener *listener, void *data) {
 
   Client *c = wl_container_of(listener, c, destroy);
   ipc_emit_close(c);
+  if (c->opacity_armed) {
+    wl_list_remove(&c->opacity_commit.link);
+    c->opacity_armed = 0;
+  }
   wl_list_remove(&c->destroy.link);
   wl_list_remove(&c->set_title.link);
   wl_list_remove(&c->fullscreen.link);
@@ -831,6 +844,22 @@ void locksession(struct wl_listener *listener, void *data) {
 }
 
 /** Handle XDG surface map - add to scene graph and arrange */
+/**
+ * @brief Reapply the effective opacity after a surface commit.
+ *
+ * wlr_scene_surface rewrites the scene buffer opacity on every commit from
+ * the client's alpha-modifier state (1.0 when the protocol is unused), which
+ * used to erase the compositor's per-window opacity shortly after a focus
+ * change. This listener is attached in mapnotify() *after* the scene surface
+ * was created, so it always runs after wlroots' commit handler.
+ */
+static void commitopacity(struct wl_listener *listener, void *data) {
+  Client *c = wl_container_of(listener, c, opacity_commit);
+  if (!c->scene)
+    return;
+  client_update_opacity(c, c == focustop(c->mon));
+}
+
 void mapnotify(struct wl_listener *listener, void *data) {
 
   Client *p = NULL;
@@ -846,6 +875,13 @@ void mapnotify(struct wl_listener *listener, void *data) {
           ? wlr_scene_xdg_surface_create(c->scene, c->surface.xdg)
           : wlr_scene_subsurface_tree_create(c->scene, client_surface(c));
   c->scene->node.data = c->scene_surface->node.data = c;
+
+  /* Attached after the scene surface so commitopacity() runs after it. */
+  if (!c->opacity_armed) {
+    LISTEN(&client_surface(c)->events.commit, &c->opacity_commit,
+           commitopacity);
+    c->opacity_armed = 1;
+  }
 
   client_get_geometry(c, &c->geom);
 
@@ -1355,7 +1391,12 @@ void unmapnotify(struct wl_listener *listener, void *data) {
     wl_list_remove(&c->flink);
   }
 
+  if (c->opacity_armed) {
+    wl_list_remove(&c->opacity_commit.link);
+    c->opacity_armed = 0;
+  }
   wlr_scene_node_destroy(&c->scene->node);
+  c->scene = NULL;
   printstatus();
   motionnotify(0, NULL, 0, 0, 0, 0);
 }

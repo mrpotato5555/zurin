@@ -1685,6 +1685,10 @@ void config_reapply_all(void) {
   wl_list_for_each(m, &mons, link) {
     arrange(m);
   }
+
+  /* Global opacity changes must reach windows without waiting for a focus
+   * change (wlroots rewrites buffer opacity on commits; see commitopacity). */
+  clients_reapply_opacity();
 }
 
 void config_cleanup(void) {
