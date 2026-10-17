@@ -23,6 +23,10 @@
  *  command or event changes). */
 #define IPC_PROTOCOL_VERSION 2
 
+/** Additive feature flags advertised by `version`/`status` so clients (zmcp)
+ *  can enable functionality without guessing from the protocol number. */
+#define IPC_CAPABILITIES "\"show_focus_id\",\"status_locked\""
+
 /** Event classes selectable by `subscribe <event...>`. */
 enum {
   IPC_EV_WORKSPACE = 1u << 0,
@@ -1179,11 +1183,13 @@ static void cmd_show_focus(int fd) {
       }
     }
     buf = ipc_asprintf(
-        "{\"title\":\"%s\",\"appid\":\"%s\",\"geometry\":{\"x\":%d,\"y\":%d,"
+        "{\"id\":\"0x%lx\",\"title\":\"%s\",\"appid\":\"%s\","
+        "\"geometry\":{\"x\":%d,\"y\":%d,"
         "\"width\":%d,\"height\":%d},\"tags\":%d,\"workspace\":%d,"
         "\"monitor\":\"%s\",\"floating\":%s,\"fullscreen\":%s}\n",
-        etitle, eappid, c->geom.x, c->geom.y, c->geom.width, c->geom.height,
-        c->tags, ws, c->mon ? c->mon->wlr_output->name : "none",
+        (unsigned long)c, etitle, eappid, c->geom.x, c->geom.y, c->geom.width,
+        c->geom.height, c->tags, ws,
+        c->mon ? c->mon->wlr_output->name : "none",
         c->isfloating ? "true" : "false",
         c->isfullscreen ? "true" : "false");
   }
@@ -1202,19 +1208,22 @@ static void cmd_show_focus(int fd) {
 /* ========================================================================== */
 
 static void cmd_version(int fd) {
-  char buf[128];
-  snprintf(buf, sizeof(buf), "{\"version\":\"%s\",\"protocol\":%d}\n", VERSION,
-           IPC_PROTOCOL_VERSION);
+  char buf[256];
+  snprintf(buf, sizeof(buf),
+           "{\"version\":\"%s\",\"protocol\":%d,\"capabilities\":[%s]}\n",
+           VERSION, IPC_PROTOCOL_VERSION, IPC_CAPABILITIES);
   ipc_send(fd, buf);
 }
 
 static void cmd_status(int fd) {
   char *econf = json_escape(cfg.config_path ? cfg.config_path : "");
   char *buf = ipc_asprintf(
-      "{\"version\":\"%s\",\"protocol\":%d,\"mode\":\"%s\",\"layout\":\"%s\","
+      "{\"version\":\"%s\",\"protocol\":%d,\"capabilities\":[%s],"
+      "\"locked\":%s,\"mode\":\"%s\",\"layout\":\"%s\","
       "\"gaps\":{\"in\":%d,\"out\":%d},\"border\":%d,\"config\":\"%s\","
       "\"monitors\":%d,\"clients\":%d}\n",
-      VERSION, IPC_PROTOCOL_VERSION,
+      VERSION, IPC_PROTOCOL_VERSION, IPC_CAPABILITIES,
+      locked ? "true" : "false",
       cfg.active_submap ? cfg.active_submap->name : "default",
       (selmon && selmon->lt[selmon->sellt]) ? selmon->lt[selmon->sellt]->symbol
                                             : "",

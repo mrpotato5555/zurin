@@ -21,10 +21,12 @@ an `OK`/`ERR: ...` line. A one-shot connection is closed after the reply; a
 
 ```bash
 $ zbus version
-{"version":"0.1.0","protocol":2}
+{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked"]}
 ```
 
 The `protocol` field is bumped when commands or events change incompatibly.
+`capabilities` lists additive features so clients can enable functionality
+without guessing from the protocol number.
 
 ## Commands
 
@@ -36,9 +38,9 @@ The `protocol` field is bumped when commands or events change incompatibly.
 | `monitors` | `[{"name":..., "width":..., "refresh":..., "scale":..., "focused":...}]` |
 | `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"floating":bool,"fullscreen":bool}]` |
 | `apps` | `["terminal","browser", ...]` |
-| `show-focus` | Focused window details (geometry, tags, monitor, state) or `{}` |
-| `version` | `{"version":"0.1.0","protocol":2}` |
-| `status` | Mode, layout, gaps, border, config path, monitor/client counts |
+| `show-focus` | Focused window details (`id`, geometry, tags, monitor, state) or `{}` |
+| `version` | `{"version":"0.1.0","protocol":2,"capabilities":[...]}` |
+| `status` | Mode, layout, gaps, border, config path, monitor/client counts, `locked` |
 | `get mode` | `{"mode":"resize"}` |
 | `get gaps` | `{"in":5,"out":10}` |
 | `get layout` | `{"layout":"[@]"}` |
