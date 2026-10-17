@@ -21,7 +21,7 @@ an `OK`/`ERR: ...` line. A one-shot connection is closed after the reply; a
 
 ```bash
 $ zbus version
-{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked","clients_monitor","clients_focused","events_config","events_layout","events_gaps","events_opacity","events_move"]}
+{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked","clients_monitor","clients_focused","events_config","events_layout","events_gaps","events_opacity","events_move","workspaces_all","screenshot_file","wallpaper","persistent"]}
 ```
 
 The `protocol` field is bumped when commands or events change incompatibly.
@@ -34,7 +34,8 @@ without guessing from the protocol number.
 
 | Command | Reply |
 | ------- | ----- |
-| `workspaces` | `[{"id":1,"name":"1","monitor":"eDP-1","active":true}, ...]` |
+| `workspaces` | `[{"id":1,"name":"1","monitor":"eDP-1","active":true}, ...]` (with clients or viewed) |
+| `workspaces all` | every tag per monitor with `active` and `occupied` |
 | `monitors` | `[{"name":..., "width":..., "refresh":..., "scale":..., "focused":...}]` |
 | `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"monitor":"eDP-1","focused":bool,"floating":bool,"fullscreen":bool}]` |
 | `apps` | `["terminal","browser", ...]` |
@@ -63,7 +64,9 @@ without guessing from the protocol number.
 | `opacity reset <id\|active>` | Drop the override (back to global active/inactive) |
 | `move <id> <monitor>` | Move a window to a monitor (output name) |
 | `monitor focus <name>` | Focus a monitor |
-| `screenshot <region\|window\|output>` | Capture to the clipboard |
+| `screenshot <region\|window\|output> [file <path>]` | Capture; without `file` it goes to the clipboard, with it the PNG is written to `path` |
+| `wallpaper set <path> [fill\|fit\|tile\|center]` | Change the wallpaper at runtime (mode optional; runtime-only, reverts on reload) |
+| `persistent` | Opt-in: keep the connection open for sequential commands (one reply line each, 5s idle timeout) |
 
 ### Events: `subscribe`
 
@@ -152,7 +155,10 @@ The protocol is intentionally simple:
 
 1. `connect()` to `$XDG_RUNTIME_DIR/zurin.sock`;
 2. send the command plus `\n`;
-3. read until `\n` (one-shot) or read events continuously (subscriber).
+3. read until `\n` (one-shot) or read events continuously (subscriber);
+4. an optional first `persistent` command keeps the connection open for
+   sequential commands (one reply line each, 5s idle timeout) — useful for
+   pooling clients that send many commands.
 
 `src/clients/zbus.c` is a ~200-line reference implementation; the sibling
 `zbar` status bar uses the same socket for polling queries and event

@@ -29,7 +29,7 @@
   "\"show_focus_id\",\"status_locked\",\"clients_monitor\","                  \
   "\"clients_focused\",\"events_config\",\"events_layout\",\"events_gaps\","  \
   "\"events_opacity\",\"events_move\",\"workspaces_all\","                    \
-  "\"screenshot_file\""
+  "\"screenshot_file\",\"wallpaper\",\"persistent\""
 
 /** Event classes selectable by `subscribe <event...>`. */
 enum {
@@ -73,6 +73,7 @@ typedef struct IpcClient {
   size_t reply_len;             /**< Total reply bytes */
   size_t reply_sent;            /**< Bytes already written to the socket */
   int subscribed;               /**< 1 = streaming events, connection stays open */
+  int persistent;               /**< 1 = opt-in: stays open for more commands */
   uint32_t events_filter;       /**< Event bitmask; 0 = all events */
 } IpcClient;
 
@@ -164,6 +165,7 @@ static void cmd_opacity(int fd, char *args);
 static void cmd_move(int fd, char *args);
 static void cmd_monitor(int fd, char *args);
 static void cmd_screenshot(int fd, char *args);
+static void cmd_wallpaper(int fd, char *args);
 static void cmd_subscribe(IpcClient *c, char *args);
 
 /* ========================================================================== */
@@ -523,11 +525,12 @@ static void ipc_client_free(IpcClient *c) {
  * Subscribers keep their connection open: once the pending events are sent,
  * the socket goes back to READABLE (to notice EOF) with no timeout.
  */
-static void ipc_client_subscriber_idle(IpcClient *c) {
+static void ipc_client_idle(IpcClient *c) {
   free(c->reply);
   c->reply = NULL;
   c->reply_len = 0;
   c->reply_sent = 0;
+  c->len = 0; /* ready for the next command (persistent clients) */
   c->reading = 1;
   if (c->src) {
     wl_event_source_remove(c->src);
@@ -537,6 +540,9 @@ static void ipc_client_subscriber_idle(IpcClient *c) {
                                 ipc_client_read, c);
   if (!c->src)
     ipc_client_free(c);
+  else if (c->timer)
+    wl_event_source_timer_update(c->timer,
+                                 c->subscribed ? 0 : IPC_TIMEOUT_MS);
 }
 
 /**
@@ -566,8 +572,8 @@ static void ipc_client_flush(IpcClient *c) {
     }
     c->reply_sent += (size_t)n;
   }
-  if (c->subscribed) {
-    ipc_client_subscriber_idle(c);
+  if (c->subscribed || c->persistent) {
+    ipc_client_idle(c);
     return;
   }
   ipc_client_free(c);
@@ -622,6 +628,12 @@ static int ipc_client_timeout(void *data) {
   IpcClient *c = data;
   if (c->subscribed)
     return 0; /* streaming clients have no idle timeout */
+  if (c->persistent && c->reading) {
+    /* Idle persistent connection: silently retire it (the client simply
+     * opens a new one on the next command). */
+    ipc_client_free(c);
+    return 0;
+  }
   if (c->reading) {
     ipc_client_append_reply(c, "ERR: timeout\n");
     ipc_client_start_write(c);
@@ -1015,6 +1027,17 @@ static void ipc_process_command(IpcClient *c) {
     } else {
       cmd_screenshot(fd, args);
     }
+  } else if (strcmp(cmd, "wallpaper") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_wallpaper(fd, args);
+    }
+  } else if (strcmp(cmd, "persistent") == 0) {
+    /* Opt-in connection mode: sequential commands, one reply line each,
+       idled out after 5s of inactivity. */
+    c->persistent = 1;
+    ipc_send(fd, "OK\n");
   } else if (strcmp(cmd, "subscribe") == 0) {
     cmd_subscribe(c, args);
   } else {
@@ -1595,6 +1618,61 @@ static void cmd_screenshot(int fd, char *args) {
     screenshot_take_to_file(&a, path);
   else
     screenshot_take(&a);
+  ipc_send(fd, "OK\n");
+}
+
+/** Map a zbg drawing-mode keyword to the config integer (or -1). */
+static int wallpaper_mode_from(const char *name) {
+  if (strcmp(name, "fill") == 0)
+    return 0;
+  if (strcmp(name, "fit") == 0)
+    return 1;
+  if (strcmp(name, "tile") == 0)
+    return 2;
+  if (strcmp(name, "center") == 0)
+    return 3;
+  return -1;
+}
+
+static void cmd_wallpaper(int fd, char *args) {
+  if (!args || strncmp(args, "set ", 4) != 0) {
+    ipc_send(fd, "ERR: usage: wallpaper set <path> [fill|fit|tile|center]\n");
+    return;
+  }
+  char *path = args + 4;
+  while (*path == ' ')
+    path++;
+  if (!*path) {
+    ipc_send(fd, "ERR: usage: wallpaper set <path> [fill|fit|tile|center]\n");
+    return;
+  }
+
+  /* The path may contain spaces: only treat a trailing keyword as the mode. */
+  int mode = -1;
+  char *last_space = strrchr(path, ' ');
+  if (last_space) {
+    int candidate = wallpaper_mode_from(last_space + 1);
+    if (candidate >= 0) {
+      mode = candidate;
+      *last_space = '\0';
+    }
+  }
+  while (path[0] && path[strlen(path) - 1] == ' ')
+    path[strlen(path) - 1] = '\0';
+
+  if (access(path, F_OK) != 0) {
+    ipc_send(fd, "ERR: wallpaper file not found\n");
+    return;
+  }
+
+  char *old = cfg.appearance.wallpaper_path;
+  cfg.appearance.wallpaper_path = strdup(path);
+  free(old);
+  if (mode >= 0)
+    cfg.appearance.wallpaper_mode = mode;
+
+  /* Runtime-only change (a config reload reverts it), same as gaps set. */
+  reload_wallpaper();
   ipc_send(fd, "OK\n");
 }
 
