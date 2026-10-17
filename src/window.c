@@ -281,6 +281,7 @@ void setopacity(const Arg *arg) {
   sel->has_opacity = 1;
   sel->opacity = arg->f;
   client_set_opacity(sel, sel->opacity);
+  ipc_emit_opacity(sel);
 }
 
 /** Keybind action: drop the focused window's opacity override. */
@@ -290,6 +291,7 @@ void resetopacity(const Arg *arg) {
     return;
   sel->has_opacity = 0;
   client_update_opacity(sel, 1);
+  ipc_emit_opacity(sel);
 }
 
 /** Check for active idle inhibitors and update idle state */
@@ -1220,6 +1222,7 @@ void setlayout(const Arg *arg) {
            selmon->lt[selmon->sellt]->symbol);
   arrange(selmon);
   printstatus();
+  ipc_emit_layout(selmon);
 }
 
 /** Move a client to a different monitor */
@@ -1243,6 +1246,9 @@ void setmon(Client *c, Monitor *m, uint32_t newtags) {
     setfloating(c, c->isfloating);
   }
   focusclient(focustop(selmon), 1);
+  /* Only real moves: the initial mapping (oldmon==NULL) has client_opened. */
+  if (oldmon)
+    ipc_emit_client_moved(c);
 }
 
 /** Handle primary selection request */
@@ -1296,6 +1302,7 @@ void tag(const Arg *arg) {
   focusclient(focustop(selmon), 1);
   arrange(selmon);
   printstatus();
+  ipc_emit_client_moved(sel);
 }
 
 /** Send focused window to another monitor (keybind action) */

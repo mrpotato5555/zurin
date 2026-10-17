@@ -704,6 +704,11 @@ void ipc_emit_close(Client *c);
 void ipc_emit_client_state(Client *c);
 void ipc_emit_mode(const char *name);
 void ipc_emit_monitor(const char *event, Monitor *m);
+void ipc_emit_config_reloaded(void);
+void ipc_emit_layout(Monitor *m);
+void ipc_emit_gaps(void);
+void ipc_emit_opacity(Client *c);
+void ipc_emit_client_moved(Client *c);
 
 int client_is_x11(Client *c);
 struct wlr_surface *client_surface(Client *c);

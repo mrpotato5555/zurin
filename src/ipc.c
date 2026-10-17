@@ -25,7 +25,10 @@
 
 /** Additive feature flags advertised by `version`/`status` so clients (zmcp)
  *  can enable functionality without guessing from the protocol number. */
-#define IPC_CAPABILITIES "\"show_focus_id\",\"status_locked\""
+#define IPC_CAPABILITIES                                                       \
+  "\"show_focus_id\",\"status_locked\",\"clients_monitor\","                  \
+  "\"clients_focused\",\"events_config\",\"events_layout\",\"events_gaps\","  \
+  "\"events_opacity\",\"events_move\""
 
 /** Event classes selectable by `subscribe <event...>`. */
 enum {
@@ -38,6 +41,11 @@ enum {
   IPC_EV_STATE = 1u << 6,
   IPC_EV_MODE = 1u << 7,
   IPC_EV_MONITOR = 1u << 8,
+  IPC_EV_CONFIG = 1u << 9,
+  IPC_EV_LAYOUT = 1u << 10,
+  IPC_EV_GAPS = 1u << 11,
+  IPC_EV_OPACITY = 1u << 12,
+  IPC_EV_MOVE = 1u << 13,
 };
 
 static int socket_fd = -1;
@@ -414,6 +422,74 @@ void ipc_emit_monitor(const char *event, Monitor *m) {
                            m->wlr_output->name);
   if (obj) {
     ipc_broadcast(IPC_EV_MONITOR, obj);
+    free(obj);
+  }
+}
+
+/** Emitted after a successful config reload (IPC `reload`). */
+void ipc_emit_config_reloaded(void) {
+  if (!ipc_has_subscribers())
+    return;
+  ipc_broadcast(IPC_EV_CONFIG, "{\"event\":\"config_reloaded\"}");
+}
+
+/** Emitted when a monitor's active layout changes. */
+void ipc_emit_layout(Monitor *m) {
+  if (!ipc_has_subscribers() || !m)
+    return;
+  char *obj = ipc_asprintf(
+      "{\"event\":\"layout_changed\",\"layout\":\"%s\",\"monitor\":\"%s\"}",
+      (m->lt[m->sellt]) ? m->lt[m->sellt]->symbol : "", m->wlr_output->name);
+  if (obj) {
+    ipc_broadcast(IPC_EV_LAYOUT, obj);
+    free(obj);
+  }
+}
+
+/** Emitted after runtime gaps changes (`gaps set` / `gaps reset`). */
+void ipc_emit_gaps(void) {
+  if (!ipc_has_subscribers())
+    return;
+  char *obj = ipc_asprintf("{\"event\":\"gaps_changed\",\"in\":%d,\"out\":%d}",
+                           cfg.appearance.gaps_in, cfg.appearance.gaps_out);
+  if (obj) {
+    ipc_broadcast(IPC_EV_GAPS, obj);
+    free(obj);
+  }
+}
+
+/** Emitted when a window's opacity override changes. */
+void ipc_emit_opacity(Client *c) {
+  if (!ipc_has_subscribers() || !c)
+    return;
+  char *obj = ipc_asprintf(
+      "{\"event\":\"client_opacity\",\"id\":\"0x%lx\",\"opacity\":%.3f,"
+      "\"override\":%s}",
+      (unsigned long)c, client_effective_opacity(c, c == focustop(c->mon)),
+      c->has_opacity ? "true" : "false");
+  if (obj) {
+    ipc_broadcast(IPC_EV_OPACITY, obj);
+    free(obj);
+  }
+}
+
+/** Emitted when a window changes workspace and/or monitor. */
+void ipc_emit_client_moved(Client *c) {
+  if (!ipc_has_subscribers() || !c || !c->mon)
+    return;
+  int ws = 0;
+  for (int i = 0; i < TAGCOUNT; i++) {
+    if (c->tags & (1u << i)) {
+      ws = i + 1;
+      break;
+    }
+  }
+  char *obj =
+      ipc_asprintf("{\"event\":\"client_moved\",\"id\":\"0x%lx\","
+                   "\"workspace\":%d,\"monitor\":\"%s\"}",
+                   (unsigned long)c, ws, c->mon->wlr_output->name);
+  if (obj) {
+    ipc_broadcast(IPC_EV_MOVE, obj);
     free(obj);
   }
 }
@@ -1048,8 +1124,11 @@ static void cmd_clients(int fd) {
     if (etitle && eappid) {
       obj = ipc_asprintf(
           "{\"id\":\"0x%lx\",\"title\":\"%s\",\"appid\":\"%s\","
-          "\"workspace\":%d,\"floating\":%s,\"fullscreen\":%s}",
+          "\"workspace\":%d,\"monitor\":\"%s\",\"focused\":%s,"
+          "\"floating\":%s,\"fullscreen\":%s}",
           (unsigned long)c, etitle, eappid, ws,
+          c->mon ? c->mon->wlr_output->name : "none",
+          (c->mon && c == focustop(c->mon)) ? "true" : "false",
           c->isfloating ? "true" : "false",
           c->isfullscreen ? "true" : "false");
     }
@@ -1326,6 +1405,7 @@ static void cmd_reload(int fd) {
   config_reapply_all();
   reload_wallpaper();
   printstatus();
+  ipc_emit_config_reloaded();
   ipc_send(fd, "OK\n");
 }
 
@@ -1350,6 +1430,7 @@ static void cmd_gaps(int fd, char *args) {
   Monitor *m;
   wl_list_for_each(m, &mons, link)
     arrange(m);
+  ipc_emit_gaps();
   ipc_send(fd, "OK\n");
 }
 
@@ -1392,6 +1473,7 @@ static void cmd_opacity(int fd, char *args) {
     c->opacity = (float)v;
   }
   client_update_opacity(c, c == focustop(c->mon));
+  ipc_emit_opacity(c);
   ipc_send(fd, "OK\n");
 }
 
@@ -1471,6 +1553,16 @@ static int event_bit(const char *name, uint32_t *bit) {
     *bit = IPC_EV_MODE;
   else if (strcmp(name, "monitor") == 0)
     *bit = IPC_EV_MONITOR;
+  else if (strcmp(name, "config") == 0)
+    *bit = IPC_EV_CONFIG;
+  else if (strcmp(name, "layout") == 0)
+    *bit = IPC_EV_LAYOUT;
+  else if (strcmp(name, "gaps") == 0)
+    *bit = IPC_EV_GAPS;
+  else if (strcmp(name, "opacity") == 0)
+    *bit = IPC_EV_OPACITY;
+  else if (strcmp(name, "move") == 0)
+    *bit = IPC_EV_MOVE;
   else
     return -1;
   return 0;

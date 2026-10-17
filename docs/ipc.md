@@ -21,7 +21,7 @@ an `OK`/`ERR: ...` line. A one-shot connection is closed after the reply; a
 
 ```bash
 $ zbus version
-{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked"]}
+{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked","clients_monitor","clients_focused","events_config","events_layout","events_gaps","events_opacity","events_move"]}
 ```
 
 The `protocol` field is bumped when commands or events change incompatibly.
@@ -36,7 +36,7 @@ without guessing from the protocol number.
 | ------- | ----- |
 | `workspaces` | `[{"id":1,"name":"1","monitor":"eDP-1","active":true}, ...]` |
 | `monitors` | `[{"name":..., "width":..., "refresh":..., "scale":..., "focused":...}]` |
-| `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"floating":bool,"fullscreen":bool}]` |
+| `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"monitor":"eDP-1","focused":bool,"floating":bool,"fullscreen":bool}]` |
 | `apps` | `["terminal","browser", ...]` |
 | `show-focus` | Focused window details (`id`, geometry, tags, monitor, state) or `{}` |
 | `version` | `{"version":"0.1.0","protocol":2,"capabilities":[...]}` |
@@ -71,7 +71,7 @@ without guessing from the protocol number.
 arguments every event is sent; with arguments only the listed classes:
 
 `workspace`, `focus`, `open`, `close`, `title`, `urgent`, `state`, `mode`,
-`monitor`, `all`.
+`monitor`, `config`, `layout`, `gaps`, `opacity`, `move`, `all`.
 
 ```bash
 zbus subscribe workspace focus
@@ -91,6 +91,11 @@ OK subscribed
 | `client_state` | `id`, `floating`, `fullscreen` |
 | `mode_changed` | `mode` (`"default"` when no submap is active) |
 | `monitor_added` / `monitor_removed` | `name` |
+| `config_reloaded` | — (after `reload`) |
+| `layout_changed` | `layout` (symbol), `monitor` |
+| `gaps_changed` | `in`, `out` |
+| `client_opacity` | `id`, `opacity`, `override` |
+| `client_moved` | `id`, `workspace`, `monitor` |
 
 Events are only generated when at least one client is subscribed. Slow
 subscribers are disconnected when their queued output exceeds the internal
