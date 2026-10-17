@@ -118,6 +118,7 @@ set(SOURCES
     src/portal/screencast.c
     src/portal/dbus_interfaces.c
     src/ipc.c
+    src/inject.c
 )
 
 # Option for building zbus client

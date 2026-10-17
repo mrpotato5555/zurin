@@ -2,9 +2,11 @@
 
 #include "ipc.h"
 #include "zurin.h"
+#include "inject.h"
 #include "screenshot.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +31,7 @@
   "\"show_focus_id\",\"status_locked\",\"clients_monitor\","                  \
   "\"clients_focused\",\"events_config\",\"events_layout\",\"events_gaps\","  \
   "\"events_opacity\",\"events_move\",\"workspaces_all\","                    \
-  "\"screenshot_file\",\"wallpaper\",\"persistent\""
+  "\"screenshot_file\",\"wallpaper\",\"persistent\",\"input\""
 
 /** Event classes selectable by `subscribe <event...>`. */
 enum {
@@ -166,6 +168,9 @@ static void cmd_move(int fd, char *args);
 static void cmd_monitor(int fd, char *args);
 static void cmd_screenshot(int fd, char *args);
 static void cmd_wallpaper(int fd, char *args);
+static void cmd_type(int fd, char *args);
+static void cmd_key(int fd, char *args);
+static void cmd_pointer(int fd, char *args);
 static void cmd_subscribe(IpcClient *c, char *args);
 
 /* ========================================================================== */
@@ -1033,6 +1038,24 @@ static void ipc_process_command(IpcClient *c) {
     } else {
       cmd_wallpaper(fd, args);
     }
+  } else if (strcmp(cmd, "type") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_type(fd, args);
+    }
+  } else if (strcmp(cmd, "key") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_key(fd, args);
+    }
+  } else if (strcmp(cmd, "pointer") == 0) {
+    if (locked) {
+      ipc_send(fd, "ERR: locked\n");
+    } else {
+      cmd_pointer(fd, args);
+    }
   } else if (strcmp(cmd, "persistent") == 0) {
     /* Opt-in connection mode: sequential commands, one reply line each,
        idled out after 5s of inactivity. */
@@ -1674,6 +1697,131 @@ static void cmd_wallpaper(int fd, char *args) {
   /* Runtime-only change (a config reload reverts it), same as gaps set. */
   reload_wallpaper();
   ipc_send(fd, "OK\n");
+}
+
+/* ========================================================================== */
+/*                          INPUT INJECTION (ZUR-11)                          */
+/* ========================================================================== */
+
+static void cmd_type(int fd, char *args) {
+  if (!args || !*args) {
+    ipc_send(fd, "ERR: usage: type <text>\n");
+    return;
+  }
+  char err[192];
+  if (inject_text(args, err, sizeof(err)) < 0) {
+    char *msg = ipc_asprintf("ERR: %s\n", err);
+    if (msg) {
+      ipc_send(fd, msg);
+      free(msg);
+    } else {
+      ipc_send(fd, "ERR: input failed\n");
+    }
+    return;
+  }
+  ipc_send(fd, "OK\n");
+}
+
+static void cmd_key(int fd, char *args) {
+  if (!args || !*args) {
+    ipc_send(fd, "ERR: usage: key <combo> (e.g. super+q, ctrl+shift+t, Return)\n");
+    return;
+  }
+  char err[192];
+  if (inject_key_combo(args, err, sizeof(err)) < 0) {
+    char *msg = ipc_asprintf("ERR: %s\n", err);
+    if (msg) {
+      ipc_send(fd, msg);
+      free(msg);
+    } else {
+      ipc_send(fd, "ERR: input failed\n");
+    }
+    return;
+  }
+  ipc_send(fd, "OK\n");
+}
+
+/** Parse one finite double; returns 0 on success. */
+static int parse_double(const char *text, double *out) {
+  if (!text)
+    return -1;
+  char *end = NULL;
+  double value = strtod(text, &end);
+  if (end == text || *end != '\0' || isnan(value) || isinf(value))
+    return -1;
+  *out = value;
+  return 0;
+}
+
+static void cmd_pointer(int fd, char *args) {
+  if (!args) {
+    ipc_send(fd, "ERR: usage: pointer move <x> <y> | click [left|right|middle] "
+                 "| scroll <lines|up|down>\n");
+    return;
+  }
+  char *action = strtok(args, " ");
+
+  if (action && strcmp(action, "move") == 0) {
+    char *xs = strtok(NULL, " ");
+    char *ys = strtok(NULL, " ");
+    double x, y;
+    if (parse_double(xs, &x) < 0 || parse_double(ys, &y) < 0) {
+      ipc_send(fd, "ERR: usage: pointer move <x> <y>\n");
+      return;
+    }
+    double out_x, out_y;
+    inject_pointer_move(x, y, &out_x, &out_y);
+    char buf[96];
+    snprintf(buf, sizeof(buf), "{\"x\":%.0f,\"y\":%.0f}\n", out_x, out_y);
+    ipc_send(fd, buf);
+    return;
+  }
+
+  if (action && strcmp(action, "click") == 0) {
+    char *button = strtok(NULL, " ");
+    char err[128];
+    if (inject_pointer_click(button, err, sizeof(err)) < 0) {
+      char *msg = ipc_asprintf("ERR: %s\n", err);
+      if (msg) {
+        ipc_send(fd, msg);
+        free(msg);
+      } else {
+        ipc_send(fd, "ERR: click failed\n");
+      }
+      return;
+    }
+    ipc_send(fd, "OK\n");
+    return;
+  }
+
+  if (action && strcmp(action, "scroll") == 0) {
+    char *amount = strtok(NULL, " ");
+    double lines;
+    if (amount && strcmp(amount, "up") == 0)
+      lines = -1;
+    else if (amount && strcmp(amount, "down") == 0)
+      lines = 1;
+    else if (parse_double(amount, &lines) < 0 || lines < -100 || lines > 100) {
+      ipc_send(fd, "ERR: usage: pointer scroll <lines|up|down>\n");
+      return;
+    }
+    char err[128];
+    if (inject_pointer_scroll(lines, err, sizeof(err)) < 0) {
+      char *msg = ipc_asprintf("ERR: %s\n", err);
+      if (msg) {
+        ipc_send(fd, msg);
+        free(msg);
+      } else {
+        ipc_send(fd, "ERR: scroll failed\n");
+      }
+      return;
+    }
+    ipc_send(fd, "OK\n");
+    return;
+  }
+
+  ipc_send(fd, "ERR: usage: pointer move <x> <y> | click [left|right|middle] | "
+               "scroll <lines|up|down>\n");
 }
 
 /** Map a subscribe filter name to its bit. `all` maps to 0 (no filter). */
