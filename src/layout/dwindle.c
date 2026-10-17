@@ -55,7 +55,7 @@ static void apply_layout(Node *n, int gaps_in, int gaps_out, int is_root) {
       box.width = 50;
     if (box.height < 50)
       box.height = 50;
-    if (!n->client->isfullscreen && !n->client->isfakefullscreen)
+    if (!n->client->isfullscreen)
       resize(n->client, box, 1);
     return;
   }

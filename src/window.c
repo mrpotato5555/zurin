@@ -231,7 +231,7 @@ void arrange(Monitor *m) {
 
     if (!m->lt[m->sellt]->arrange) {
       wlr_scene_node_reparent(&c->scene->node, layers[LyrTile]);
-    } else if (c->isfloating || c->isfakefullscreen) {
+    } else if (c->isfloating) {
       wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
     }
   }
@@ -244,14 +244,10 @@ void arrange(Monitor *m) {
   if (m->lt[m->sellt]->arrange)
     m->lt[m->sellt]->arrange(m);
 
-  /* Fake-fullscreen and PiP windows are re-anchored after every layout pass
-   * so monitor, gap and reload changes keep them in place. */
+  /* PiP windows are re-anchored after every layout pass so monitor, gap and
+   * reload changes keep them in place. */
   wl_list_for_each(c, &clients, link) {
-    if (c->mon != m)
-      continue;
-    if (c->isfakefullscreen)
-      resize(c, m->w, 0);
-    else if (c->pip)
+    if (c->mon == m && c->pip)
       pip_place(c);
   }
 
@@ -1320,35 +1316,22 @@ void setfullscreen(Client *c, int fullscreen) {
 /**
  * @brief Toggle fake fullscreen for a client.
  *
- * The window fills the monitor's work area (layer-shell panels stay visible)
- * while keeping its tiled/floating nature: tiled windows keep their tree slot
- * (the dwindle layout skips them, like real fullscreen) and floating windows
- * restore their previous geometry on exit. The border is hidden while active,
- * mirroring real fullscreen.
+ * Tells the application it is fullscreen (xdg_toplevel fullscreen state, or
+ * the XWayland equivalent) without changing the window's composition: no
+ * resize, no border change, no reparenting. The window keeps its tiled or
+ * floating slot while the app adapts its own UI. Real fullscreen supersedes
+ * and clears this state.
  */
 void setfakefullscreen(Client *c, int on) {
-  if (!c || !c->mon || !client_surface(c)->mapped)
+  if (!c || !client_surface(c)->mapped)
     return;
   if (c->isfullscreen)
     return;
   if (!!c->isfakefullscreen == !!on)
     return;
 
-  if (on) {
-    c->prev = c->geom;
-    c->isfakefullscreen = 1;
-    c->bw = 0;
-    wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
-    wlr_scene_node_raise_to_top(&c->scene->node);
-  } else {
-    c->isfakefullscreen = 0;
-    c->bw = c->border_disabled ? 0 : cfg.borderpx;
-    wlr_scene_node_reparent(&c->scene->node,
-                            layers[c->isfloating ? LyrFloat : LyrTile]);
-    if (c->isfloating)
-      resize(c, c->prev, 0);
-  }
-  arrange(c->mon);
+  c->isfakefullscreen = on;
+  client_set_fullscreen(c, on);
   printstatus();
   ipc_emit_client_state(c);
 }

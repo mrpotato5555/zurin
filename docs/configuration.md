@@ -297,15 +297,16 @@ that title the window with the page name are not detected.
 
 ### Fake fullscreen
 
-The `fakefullscreen` action fills the focused window to the monitor's work
-area (layer-shell panels stay visible) without entering real fullscreen:
+The `fakefullscreen` action (and the `fakefullscreen = true` rule) tells the
+application it is in fullscreen mode — the xdg_toplevel fullscreen state, or
+the XWayland equivalent — **without changing the window's composition**: no
+resize, border change, reparenting or stacking. The window keeps its tiled or
+floating slot while the app adapts its own UI (hides toolbars, switches video
+to fullscreen, …).
 
-- tiled windows keep their slot in the dwindle tree (siblings keep their
-  layout) and return to it when toggled off;
-- floating windows restore their previous geometry;
-- the border is hidden while active and restored afterwards (respecting a
-  `border = false` rule);
-- real fullscreen clears the fake state.
+- real fullscreen supersedes it and clears the fake state;
+- PiP windows ignore a matching `fakefullscreen` rule (their corner anchoring
+  takes precedence).
 
 ## Hot reload
 

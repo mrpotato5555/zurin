@@ -101,11 +101,10 @@ clamps the size to 40% of the work area; it runs on map, from `arrange()`
 (monitor/gap/reload changes) and after drags. The drag release path in
 `input.c` calls `pip_snap_to_corner()`, which stores the nearest corner.
 
-Fake fullscreen (`setfakefullscreen()`) fills a window to `mon->w` while
-keeping its nature: tiled clients stay in the dwindle tree (the layout skips
-them, like real fullscreen) and floating clients restore `c->prev` on exit.
-`arrange()` re-applies the work-area size after layout so monitor and gap
-changes are tracked, and real fullscreen clears the fake flag.
+Fake fullscreen (`setfakefullscreen()`) only sends the xdg_toplevel (or
+XWayland) fullscreen state to the application: geometry, borders, layers and
+the dwindle slot are untouched, so the window keeps its composition while the
+app adapts its UI. Real fullscreen clears the fake flag.
 
 ## Rules
 
