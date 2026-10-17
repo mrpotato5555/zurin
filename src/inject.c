@@ -317,9 +317,25 @@ int inject_key_combo(const char *combo, char *errbuf, size_t errbuf_size) {
 /* ----------------------------------------------------------------- pointer */
 
 int inject_pointer_move(double x, double y, double *out_x, double *out_y) {
-  double old_x = cursor->x, old_y = cursor->y;
-  wlr_cursor_warp_closest(cursor, NULL, x, y);
-  double dx = cursor->x - old_x, dy = cursor->y - old_y;
+  /* Clamp to the layout: wlr_cursor_move does not bounds-check. */
+  struct wlr_box box = {0};
+  wlr_output_layout_get_box(output_layout, NULL, &box);
+  if (box.width > 0 && box.height > 0) {
+    if (x < box.x)
+      x = box.x;
+    if (y < box.y)
+      y = box.y;
+    if (x > box.x + box.width - 1)
+      x = box.x + box.width - 1;
+    if (y > box.y + box.height - 1)
+      y = box.y + box.height - 1;
+  }
+
+  double dx = x - cursor->x;
+  double dy = y - cursor->y;
+  /* motionnotify() moves the cursor itself (zurin's design), applies pointer
+   * constraints, updates focus and notifies idle activity — never warp before
+   * it or the movement is applied twice. */
   motionnotify(now_msec(), NULL, dx, dy, dx, dy);
   if (out_x)
     *out_x = cursor->x;
