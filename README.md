@@ -17,6 +17,7 @@ A modular Wayland compositor with Dwindle tiling layout and TOML-based runtime c
 - **Interactive Screenshot**: Region/window/output capture (bound to `Super+Shift+S`) with clipboard integration
 - **Wallpaper Modes**: fill/fit/tile/center drawing modes with live reload of both path and mode
 - **Hardened IPC**: Non-blocking Unix-socket control interface (`zbus`) with peer authentication, per-client timeouts, runtime commands (`dispatch`, `reload`, `gaps`, `opacity`, …) and a JSON event stream (`zbus subscribe`)
+- **Ecosystem Integration**: runtime keyboard/pointer injection (`type`, `key`, `pointer`), wallpaper changes and opt-in persistent connections (see [IPC](docs/ipc.md)); the sibling **zmcp** MCP server exposes the whole Z ecosystem (zurin, zbar, zmenu) to AI agents
 
 ## Documentation
 
