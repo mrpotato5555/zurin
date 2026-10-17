@@ -246,6 +246,7 @@ typedef struct {
   int no_gaps;      /**< Rule: skip inner gaps for this client */
   int border_disabled; /**< Rule: border disabled (survives fullscreen) */
   int rule_fullscreen; /**< Rule: enter fullscreen once mapped */
+  int rule_fakefullscreen; /**< Rule: enter fake fullscreen once mapped */
   int has_opacity;     /**< Per-window opacity override is set */
   float opacity;       /**< Per-window opacity override (0.0-1.0) */
   int sticky;          /**< Visible on every workspace (Picture-in-Picture) */
@@ -357,6 +358,7 @@ typedef struct {
 #define RULE_FULLSCREEN (1u << 9)
 #define RULE_ID_REGEX (1u << 10)
 #define RULE_TITLE_REGEX (1u << 11)
+#define RULE_FAKEFULLSCREEN (1u << 12)
 
 typedef struct {
   const char *id;    /**< app_id substring, or fallback for a regex match */
@@ -372,6 +374,7 @@ typedef struct {
   int border;          /**< 1 = keep border, 0 = hide it */
   int gaps;            /**< 1 = keep gaps, 0 = disable inner gaps */
   int fullscreen;      /**< Start fullscreen when mapped */
+  int fakefullscreen;  /**< Start fake fullscreen (work area) when mapped */
   char *monitor_name;  /**< Monitor by output name (overrides index) */
   regex_t id_re;       /**< Compiled app_id regex (RULE_ID_REGEX) */
   regex_t title_re;    /**< Compiled title regex (RULE_TITLE_REGEX) */

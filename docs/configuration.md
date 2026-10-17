@@ -258,6 +258,7 @@ rule that changes opacity cannot accidentally reset floating.
 | `border` | bool | `false` hides the border |
 | `gaps` | bool | `false` disables inner gaps for this window |
 | `fullscreen` | bool | Enter fullscreen when mapped |
+| `fakefullscreen` | bool | Enter fake fullscreen (fills the work area, keeps tiled/floating) when mapped |
 
 Rules are applied in file order; `tags` accumulate and later fields override
 earlier ones. Unknown fields, invalid regexes, malformed `size`/`position`

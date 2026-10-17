@@ -1408,7 +1408,7 @@ static void parse_rules(toml_table_t *conf) {
   static const char *const rule_fields[] = {
       "id",     "app_id", "title",  "floating", "tags",  "workspace",
       "monitor", "size",  "position", "center",  "opacity", "border",
-      "gaps",   "fullscreen"};
+      "gaps",   "fullscreen", "fakefullscreen"};
 
   /* applyrules() applies every matching rule in order: TOML rules come
    * BEFORE the defaults so they win. */
@@ -1575,6 +1575,12 @@ static void parse_rules(toml_table_t *conf) {
     if (fs.ok) {
       r->fullscreen = fs.u.b;
       r->set |= RULE_FULLSCREEN;
+    }
+
+    toml_datum_t ffs = toml_bool_in(rule, "fakefullscreen");
+    if (ffs.ok) {
+      r->fakefullscreen = ffs.u.b;
+      r->set |= RULE_FAKEFULLSCREEN;
     }
 
     if (bad) {

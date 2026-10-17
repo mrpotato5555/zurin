@@ -74,9 +74,11 @@ void applyrules(Client *c) {
   int floating = c->isfloating;
   int has_opacity = 0, has_size = 0, has_position = 0;
   int has_center = 0, has_border = 0, has_gaps = 0, has_fullscreen = 0;
+  int has_fakefullscreen = 0;
   float opacity = 1.0f;
   int pos_x = 0, pos_y = 0, size_w = 0, size_h = 0;
   int center = 0, border = 1, gaps = 1, fullscreen = 0;
+  int fakefullscreen = 0;
 
   const Rule *r;
   for (r = cfg.rules; r < (cfg.rules + cfg.rules_count); r++) {
@@ -134,6 +136,10 @@ void applyrules(Client *c) {
       has_fullscreen = 1;
       fullscreen = r->fullscreen;
     }
+    if (r->set & RULE_FAKEFULLSCREEN) {
+      has_fakefullscreen = 1;
+      fakefullscreen = r->fakefullscreen;
+    }
   }
 
   floating |= client_is_float_type(c);
@@ -151,6 +157,8 @@ void applyrules(Client *c) {
 
   /* Apply styling/geometry after the monitor is final. */
   c->rule_fullscreen = has_fullscreen ? fullscreen : 0;
+  c->rule_fakefullscreen =
+      (has_fakefullscreen ? fakefullscreen : 0) && !c->pip;
 
   if (has_border) {
     int new_bw = border ? (int)cfg.borderpx : 0;
@@ -1047,6 +1055,12 @@ void mapnotify(struct wl_listener *listener, void *data) {
    * so setfullscreen() can configure and reparent it normally. */
   if (c->rule_fullscreen && c->mon && !c->isfullscreen)
     setfullscreen(c, 1);
+
+  /* Rule-driven fake fullscreen: fills the work area while keeping the
+   * window tiled/floating (ignored for PiP, see applyrules). */
+  if (c->rule_fakefullscreen && c->mon && !c->isfullscreen &&
+      !c->isfakefullscreen)
+    setfakefullscreen(c, 1);
 
   printstatus();
   ipc_emit_client("client_opened", c);
