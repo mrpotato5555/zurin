@@ -13,6 +13,10 @@ enum ScreenshotMode {
 /** Dispatch a capture (called by the keybinds). region = interactive pick. */
 void screenshot_take(const Arg *arg);
 
+/** Dispatch a capture that writes the PNG to `path` instead of the clipboard
+ *  (IPC `screenshot <mode> file <path>`). The path is strdup'd. */
+void screenshot_take_to_file(const Arg *arg, const char *path);
+
 /** Input callbacks (called by input.c; no-op when the pick is inactive). */
 int screenshot_pick_active(void);
 void screenshot_button_press(uint32_t time);

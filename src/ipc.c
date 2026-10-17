@@ -28,7 +28,8 @@
 #define IPC_CAPABILITIES                                                       \
   "\"show_focus_id\",\"status_locked\",\"clients_monitor\","                  \
   "\"clients_focused\",\"events_config\",\"events_layout\",\"events_gaps\","  \
-  "\"events_opacity\",\"events_move\""
+  "\"events_opacity\",\"events_move\",\"workspaces_all\","                    \
+  "\"screenshot_file\""
 
 /** Event classes selectable by `subscribe <event...>`. */
 enum {
@@ -143,6 +144,7 @@ static const char *ipc_get_apps_cache(void) {
 /* ========================================================================== */
 
 static void cmd_workspaces(int fd);
+static void cmd_workspaces_all(int fd);
 static void cmd_workspace_set(int fd, char *args);
 static void cmd_monitors(int fd);
 static void cmd_clients(int fd);
@@ -898,7 +900,10 @@ static void ipc_process_command(IpcClient *c) {
   }
 
   if (strcmp(cmd, "workspaces") == 0) {
-    cmd_workspaces(fd);
+    if (args && strcmp(args, "all") == 0)
+      cmd_workspaces_all(fd);
+    else
+      cmd_workspaces(fd);
   } else if (strcmp(cmd, "workspace") == 0) {
     // Handle "workspace list", "workspace set N", "workspace next|prev"
     if (!args) {
@@ -1053,6 +1058,39 @@ static void cmd_workspaces(int fd) {
                  is_viewed ? "true" : "false");
         ipc_send(fd, buf);
       }
+    }
+  }
+  ipc_send(fd, "]\n");
+}
+
+static void cmd_workspaces_all(int fd) {
+  ipc_send(fd, "[");
+  Monitor *m;
+  int first = 1;
+  char buf[512];
+
+  wl_list_for_each(m, &mons, link) {
+    for (int i = 0; i < TAGCOUNT; i++) {
+      unsigned int mask = 1 << i;
+      int has_clients = 0;
+      Client *c;
+      wl_list_for_each(c, &clients, link) {
+        if (c->mon == m && (c->tags & mask)) {
+          has_clients = 1;
+          break;
+        }
+      }
+
+      if (!first)
+        ipc_send(fd, ",");
+      first = 0;
+      snprintf(buf, sizeof(buf),
+               "{\"id\":%d,\"name\":\"%d\",\"monitor\":\"%s\",\"active\":%s,"
+               "\"occupied\":%s}",
+               i + 1, i + 1, m->wlr_output->name,
+               (m->tagset[m->seltags] & mask) ? "true" : "false",
+               has_clients ? "true" : "false");
+      ipc_send(fd, buf);
     }
   }
   ipc_send(fd, "]\n");
@@ -1516,18 +1554,47 @@ static void cmd_monitor(int fd, char *args) {
 
 static void cmd_screenshot(int fd, char *args) {
   int mode;
-  if (args && strcmp(args, "region") == 0)
+  char *rest = NULL;
+
+  if (args && strncmp(args, "region", 6) == 0) {
     mode = SCREENSHOT_REGION;
-  else if (args && strcmp(args, "window") == 0)
+    rest = args + 6;
+  } else if (args && strncmp(args, "window", 6) == 0) {
     mode = SCREENSHOT_WINDOW;
-  else if (args && strcmp(args, "output") == 0)
+    rest = args + 6;
+  } else if (args && strncmp(args, "output", 6) == 0) {
     mode = SCREENSHOT_OUTPUT;
-  else {
-    ipc_send(fd, "ERR: usage: screenshot region|window|output\n");
+    rest = args + 6;
+  } else {
+    ipc_send(fd, "ERR: usage: screenshot region|window|output [file <path>]\n");
     return;
   }
+
+  /* Optional `file <path>` target (empty/absent = clipboard). */
+  char *path = NULL;
+  if (rest) {
+    while (*rest == ' ')
+      rest++;
+    if (*rest) {
+      if (strncmp(rest, "file ", 5) != 0) {
+        ipc_send(fd, "ERR: usage: screenshot region|window|output [file <path>]\n");
+        return;
+      }
+      path = rest + 5;
+      while (*path == ' ')
+        path++;
+      if (!*path) {
+        ipc_send(fd, "ERR: missing file path\n");
+        return;
+      }
+    }
+  }
+
   Arg a = {.i = mode};
-  screenshot_take(&a);
+  if (path)
+    screenshot_take_to_file(&a, path);
+  else
+    screenshot_take(&a);
   ipc_send(fd, "OK\n");
 }
 

@@ -45,13 +45,22 @@ static Monitor *sel_mon = NULL; /* monitor where the selection started */
 /*                        Pending capture state                               */
 /* ========================================================================== */
 
-/** Pending synchronous capture, completed on the next output commit. */
+/** Pending capture, completed on the next output commit. */
 static struct {
   struct wlr_box src_box; /* region in output-buffer pixels */
   struct wl_listener commit;
   struct wl_listener destroy;
   int armed; /* listeners are attached to a live output */
 } capture = {0};
+
+/** Output target: NULL = clipboard, else the PNG is written to this path.
+ *  Set by screenshot_take_to_file() and consumed on capture completion. */
+static char *save_path = NULL;
+
+static void clear_save_path(void) {
+  free(save_path);
+  save_path = NULL;
+}
 
 /** Destroy the pending capture listener(s) (safe when not armed). */
 static void capture_detach(void) {
@@ -158,6 +167,25 @@ static void png_write_cb(void *context, void *data, int size) {
   b->data = p;
 }
 
+/** Write the encoded PNG to disk (file-target captures). */
+static void write_png_file(const char *path, const char *data, size_t len,
+                           int width, int height) {
+  FILE *fp = fopen(path, "wb");
+  if (!fp) {
+    fprintf(stderr, "Screenshot: cannot open %s: %s\n", path, strerror(errno));
+    return;
+  }
+  size_t written = fwrite(data, 1, len, fp);
+  fclose(fp);
+  if (written != len) {
+    fprintf(stderr, "Screenshot: short write to %s (%zu/%zu)\n", path, written,
+            len);
+    return;
+  }
+  fprintf(stderr, "Screenshot: %dx%d -> %s (%zu bytes)\n", width, height, path,
+          len);
+}
+
 /* ========================================================================== */
 /*                                Capture                                     */
 /* ========================================================================== */
@@ -244,8 +272,14 @@ static void capture_on_commit(struct wl_listener *listener, void *data) {
   }
   free(pixels);
 
-  fprintf(stderr, "Screenshot: %dx%d -> clipboard\n", box.width, box.height);
   capture_detach();
+  if (save_path) {
+    write_png_file(save_path, b.data, b.len, box.width, box.height);
+    clear_save_path();
+    free(b.data);
+    return;
+  }
+  fprintf(stderr, "Screenshot: %dx%d -> clipboard\n", box.width, box.height);
   put_clipboard(b.data, b.len);
 }
 
@@ -383,6 +417,8 @@ static void finish_region_capture(void) {
 
 int screenshot_pick_active(void) { return screenshot_active; }
 
+static void do_take(const Arg *arg);
+
 void screenshot_cancel(void) {
   if (!screenshot_active)
     return;
@@ -423,12 +459,29 @@ void screenshot_motion(double x, double y) {
 }
 
 void screenshot_take(const Arg *arg) {
+  clear_save_path(); /* clipboard target */
+  do_take(arg);
+}
+
+void screenshot_take_to_file(const Arg *arg, const char *path) {
+  clear_save_path();
+  if (path && *path)
+    save_path = strdup(path);
+  do_take(arg);
+}
+
+static void do_take(const Arg *arg) {
   if (locked) {
     fprintf(stderr, "Screenshot: locked, ignoring\n");
     return;
   }
 
-  screenshot_cancel(); /* in case a previous pick was left dangling */
+  /* In case a previous region pick was left dangling. Deliberately does not
+   * touch the file target set by screenshot_take_to_file(). */
+  if (screenshot_active) {
+    clear_selection();
+    restore_cursor();
+  }
   /* One interactive pick at a time: a screenshot request wins over a
    * pending portal window pick. */
   if (portal_pick_active())
