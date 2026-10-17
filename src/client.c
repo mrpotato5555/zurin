@@ -243,6 +243,31 @@ int client_is_float_type(Client *c) {
                                state.min_height == state.max_height));
 }
 
+/**
+ * @brief Check if the client is a Picture-in-Picture window.
+ *
+ * Hardcoded heuristic: browsers title their PiP window exactly
+ * "Picture-in-Picture" (Firefox) or "Picture in picture" (Chromium). There is
+ * no protocol signal for PiP, so this is intentionally title-based; the
+ * regex is compiled once.
+ */
+int client_is_pip_type(Client *c) {
+  static regex_t re;
+  static int compiled = 0;
+  const char *title = client_get_title(c);
+  if (!title)
+    return 0;
+  if (!compiled) {
+    if (regcomp(&re, "^(Picture-in-Picture|Picture in picture)$",
+                REG_EXTENDED | REG_ICASE | REG_NOSUB) != 0) {
+      compiled = 1; /* avoid retrying a broken pattern every call */
+      return 0;
+    }
+    compiled = 1;
+  }
+  return regexec(&re, title, 0, NULL, 0) == 0;
+}
+
 /** Check if client is currently rendered on a specific monitor */
 int client_is_rendered_on_mon(Client *c, Monitor *m) {
   struct wlr_surface_output *s;

@@ -19,6 +19,7 @@ runtime (the rest of the config still loads).
 | `kill` / `killclient` | — | Ask the focused window to close |
 | `toggle_floating` / `togglefloating` | — | Toggle floating for the focused window |
 | `fullscreen` / `togglefullscreen` | — | Toggle fullscreen |
+| `fakefullscreen` / `toggle_fake_fullscreen` | — | Toggle fake fullscreen: fills the work area (panels stay visible) while keeping the window tiled or floating |
 | `zoom` | — | Swap the focused tiled window towards the master position |
 | `setopacity` | `<0.0-1.0>` | Override the focused window's opacity |
 | `resetopacity` | — | Drop the focused window's opacity override |

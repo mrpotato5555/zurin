@@ -21,7 +21,7 @@ an `OK`/`ERR: ...` line. A one-shot connection is closed after the reply; a
 
 ```bash
 $ zbus version
-{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked","clients_monitor","clients_focused","events_config","events_layout","events_gaps","events_opacity","events_move","workspaces_all","screenshot_file","wallpaper","persistent"]}
+{"version":"0.1.0","protocol":2,"capabilities":["show_focus_id","status_locked","clients_monitor","clients_focused","events_config","events_layout","events_gaps","events_opacity","events_move","workspaces_all","screenshot_file","wallpaper","persistent","input"]}
 ```
 
 The `protocol` field is bumped when commands or events change incompatibly.
@@ -37,7 +37,7 @@ without guessing from the protocol number.
 | `workspaces` | `[{"id":1,"name":"1","monitor":"eDP-1","active":true}, ...]` (with clients or viewed) |
 | `workspaces all` | every tag per monitor with `active` and `occupied` |
 | `monitors` | `[{"name":..., "width":..., "refresh":..., "scale":..., "focused":...}]` |
-| `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"monitor":"eDP-1","focused":bool,"floating":bool,"fullscreen":bool}]` |
+| `clients` | `[{"id":"0x...","title":...,"appid":...,"workspace":N,"monitor":"eDP-1","focused":bool,"floating":bool,"fullscreen":bool,"fakefullscreen":bool,"sticky":bool,"pip":bool}]` |
 | `apps` | `["terminal","browser", ...]` |
 | `show-focus` | Focused window details (`id`, geometry, tags, monitor, state) or `{}` |
 | `version` | `{"version":"0.1.0","protocol":2,"capabilities":[...]}` |
@@ -66,7 +66,17 @@ without guessing from the protocol number.
 | `monitor focus <name>` | Focus a monitor |
 | `screenshot <region\|window\|output> [file <path>]` | Capture; without `file` it goes to the clipboard, with it the PNG is written to `path` |
 | `wallpaper set <path> [fill\|fit\|tile\|center]` | Change the wallpaper at runtime (mode optional; runtime-only, reverts on reload) |
+| `type <text>` | Type UTF-8 text into the focused client (fails with a clear error when a character is not on the active layout) |
+| `key <combo>` | Press a key/chord: `Return`, `Tab`, `super+q`, `ctrl+shift+t` (key names via xkbcommon; `super`/`logo`/`mod4` accepted) |
+| `pointer move <x> <y>` | Warp the cursor to absolute layout coordinates (clamped); replies `{"x":..,"y":..}` |
+| `pointer click [left\|right\|middle]` | Click under the cursor (move first; errors when no surface is focused) |
+| `pointer scroll <lines\|up\|down>` | Vertical scroll (positive = down) |
 | `persistent` | Opt-in: keep the connection open for sequential commands (one reply line each, 5s idle timeout) |
+
+Input injection notes: events go to the **focused client**, intentionally
+bypassing the compositor keybind machinery — use `dispatch` to trigger
+keybinds. All input commands are rejected with `ERR: locked` while the
+session is locked.
 
 ### Events: `subscribe`
 
@@ -91,7 +101,7 @@ OK subscribed
 | `client_title` | `id`, `title`, `appid` |
 | `client_urgent` | `id`, `title`, `appid` |
 | `client_closed` | `id` |
-| `client_state` | `id`, `floating`, `fullscreen` |
+| `client_state` | `id`, `floating`, `fullscreen`, `fakefullscreen`, `sticky` |
 | `mode_changed` | `mode` (`"default"` when no submap is active) |
 | `monitor_added` / `monitor_removed` | `name` |
 | `config_reloaded` | — (after `reload`) |

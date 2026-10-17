@@ -109,9 +109,10 @@
 /** Removes Caps Lock from modifier mask for consistent keybind matching */
 #define CLEANMASK(mask) (mask & ~WLR_MODIFIER_CAPS)
 
-/** Checks if a client C is visible on monitor M */
+/** Checks if a client C is visible on monitor M (sticky spans all tags) */
 #define VISIBLEON(C, M)                                                        \
-  ((M) && (C)->mon == (M) && ((C)->tags & (M)->tagset[(M)->seltags]))
+  ((M) && (C)->mon == (M) &&                                                   \
+   ((C)->sticky || ((C)->tags & (M)->tagset[(M)->seltags])))
 
 /** Returns the number of elements in a static array */
 #define LENGTH(X) (sizeof X / sizeof X[0])
@@ -151,6 +152,9 @@ enum {
   LayerShell, /**< Layer shell surface (panels, overlays) */
   X11         /**< XWayland client (X11 application) */
 };
+
+/** Picture-in-Picture anchor corners (default is bottom-right). */
+enum { PIP_CORNER_BR, PIP_CORNER_BL, PIP_CORNER_TR, PIP_CORNER_TL };
 
 /** Scene graph layer indices (rendering order, bottom to top) */
 enum {
@@ -244,6 +248,10 @@ typedef struct {
   int rule_fullscreen; /**< Rule: enter fullscreen once mapped */
   int has_opacity;     /**< Per-window opacity override is set */
   float opacity;       /**< Per-window opacity override (0.0-1.0) */
+  int sticky;          /**< Visible on every workspace (Picture-in-Picture) */
+  int pip;             /**< Detected Picture-in-Picture window */
+  int pip_corner;      /**< Remembered anchor corner (PIP_CORNER_*) */
+  int isfakefullscreen; /**< Fills the work area without real fullscreen */
   uint32_t resize;  /**< Pending resize serial */
 } Client;
 
@@ -650,6 +658,8 @@ void killclient(const Arg *arg);
 void togglefloating(const Arg *arg);
 /** Toggle fullscreen state of focused window */
 void togglefullscreen(const Arg *arg);
+/** Toggle fake fullscreen (fills the work area, no real fullscreen) */
+void fakefullscreen(const Arg *arg);
 /** Move focused window to a tag */
 void tag(const Arg *arg);
 /** Toggle tag on focused window */
@@ -687,6 +697,12 @@ float client_effective_opacity(Client *c, int focused);
 void setfloating(Client *c, int floating);
 /** Set client fullscreen state */
 void setfullscreen(Client *c, int fullscreen);
+/** Set fake-fullscreen state (fills the work area, keeps tiled/floating) */
+void setfakefullscreen(Client *c, int on);
+/** Anchor a Picture-in-Picture window to its remembered corner */
+void pip_place(Client *c);
+/** Snap a dragged Picture-in-Picture window to the nearest corner */
+void pip_snap_to_corner(Client *c);
 /** Move client to a different monitor */
 void setmon(Client *c, Monitor *m, uint32_t newtags);
 /** Focus a client and optionally raise it */
@@ -723,6 +739,7 @@ Client *client_get_parent(Client *c);
 int client_has_children(Client *c);
 const char *client_get_title(Client *c);
 int client_is_float_type(Client *c);
+int client_is_pip_type(Client *c);
 int client_is_rendered_on_mon(Client *c, Monitor *m);
 int client_is_stopped(Client *c);
 int client_is_unmanaged(Client *c);

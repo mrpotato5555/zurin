@@ -90,6 +90,23 @@ frame, restoring the effective opacity for every surface of the monitor's
 windows. Config reloads call `clients_reapply_opacity()` so opacity edits
 apply without waiting for a focus change.
 
+## Picture-in-Picture and fake fullscreen
+
+`client_is_pip_type()` detects browsers' PiP windows by title (hardcoded
+regex). `applyrules()` marks them floating and sticky; `VISIBLEON()` treats
+sticky clients as visible on every tag, which covers scene enable/disable,
+focus and suspend without extra bookkeeping. `pip_place()` anchors them to
+`c->pip_corner` (bottom-right by default) using the `gaps_out` margin and
+clamps the size to 40% of the work area; it runs on map, from `arrange()`
+(monitor/gap/reload changes) and after drags. The drag release path in
+`input.c` calls `pip_snap_to_corner()`, which stores the nearest corner.
+
+Fake fullscreen (`setfakefullscreen()`) fills a window to `mon->w` while
+keeping its nature: tiled clients stay in the dwindle tree (the layout skips
+them, like real fullscreen) and floating clients restore `c->prev` on exit.
+`arrange()` re-applies the work-area size after layout so monitor and gap
+changes are tracked, and real fullscreen clears the fake flag.
+
 ## Rules
 
 `applyrules()` runs at initial commit and on map. Rules are matched by app id

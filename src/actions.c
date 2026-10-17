@@ -235,6 +235,9 @@ int action_parse(const char *line, void (**func)(const Arg *), Arg *arg,
   } else if (strcmp(cmd, "fullscreen") == 0 ||
              strcmp(cmd, "togglefullscreen") == 0) {
     *func = togglefullscreen;
+  } else if (strcmp(cmd, "fakefullscreen") == 0 ||
+             strcmp(cmd, "toggle_fake_fullscreen") == 0) {
+    *func = fakefullscreen;
   } else if (strcmp(cmd, "tag") == 0 ||
              strcmp(cmd, "move_to_workspace") == 0) {
     if (parse_workspace_mask(argstr, &arg->ui) < 0) {

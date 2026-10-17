@@ -404,9 +404,10 @@ void ipc_emit_client_state(Client *c) {
     return;
   char *obj = ipc_asprintf(
       "{\"event\":\"client_state\",\"id\":\"0x%lx\",\"floating\":%s,"
-      "\"fullscreen\":%s}",
+      "\"fullscreen\":%s,\"fakefullscreen\":%s,\"sticky\":%s}",
       (unsigned long)c, c->isfloating ? "true" : "false",
-      c->isfullscreen ? "true" : "false");
+      c->isfullscreen ? "true" : "false",
+      c->isfakefullscreen ? "true" : "false", c->sticky ? "true" : "false");
   if (obj) {
     ipc_broadcast(IPC_EV_STATE, obj);
     free(obj);
@@ -1209,12 +1210,15 @@ static void cmd_clients(int fd) {
       obj = ipc_asprintf(
           "{\"id\":\"0x%lx\",\"title\":\"%s\",\"appid\":\"%s\","
           "\"workspace\":%d,\"monitor\":\"%s\",\"focused\":%s,"
-          "\"floating\":%s,\"fullscreen\":%s}",
+          "\"floating\":%s,\"fullscreen\":%s,\"fakefullscreen\":%s,"
+          "\"sticky\":%s,\"pip\":%s}",
           (unsigned long)c, etitle, eappid, ws,
           c->mon ? c->mon->wlr_output->name : "none",
           (c->mon && c == focustop(c->mon)) ? "true" : "false",
           c->isfloating ? "true" : "false",
-          c->isfullscreen ? "true" : "false");
+          c->isfullscreen ? "true" : "false",
+          c->isfakefullscreen ? "true" : "false",
+          c->sticky ? "true" : "false", c->pip ? "true" : "false");
     }
     free(etitle);
     free(eappid);
@@ -1371,11 +1375,13 @@ static void cmd_show_focus(int fd) {
 /* ========================================================================== */
 
 static void cmd_version(int fd) {
-  char buf[256];
-  snprintf(buf, sizeof(buf),
-           "{\"version\":\"%s\",\"protocol\":%d,\"capabilities\":[%s]}\n",
-           VERSION, IPC_PROTOCOL_VERSION, IPC_CAPABILITIES);
-  ipc_send(fd, buf);
+  char *buf = ipc_asprintf(
+      "{\"version\":\"%s\",\"protocol\":%d,\"capabilities\":[%s]}\n",
+      VERSION, IPC_PROTOCOL_VERSION, IPC_CAPABILITIES);
+  if (buf) {
+    ipc_send(fd, buf);
+    free(buf);
+  }
 }
 
 static void cmd_status(int fd) {

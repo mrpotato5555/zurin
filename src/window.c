@@ -137,6 +137,15 @@ void applyrules(Client *c) {
   }
 
   floating |= client_is_float_type(c);
+
+  /* Picture-in-Picture: hardcoded detection, always floating and visible on
+   * every workspace (see pip_place() for the corner anchoring). */
+  if (client_is_pip_type(c)) {
+    c->pip = 1;
+    c->sticky = 1;
+    floating = 1;
+  }
+
   c->isfloating = floating;
   setmon(c, mon, newtags);
 
@@ -176,6 +185,20 @@ void applyrules(Client *c) {
     }
     applybounds(c, &c->mon->w);
   }
+
+  /* Picture-in-Picture default size (hardcoded, no config): 16:9 capped at
+   * 40% of the work area. An explicit rule size still wins. */
+  if (c->pip && c->mon && !has_size) {
+    int bw = 2 * (int)c->bw;
+    int w = MIN(480, c->mon->w.width * 2 / 5);
+    int h = w * 9 / 16;
+    if (h > c->mon->w.height * 2 / 5) {
+      h = c->mon->w.height * 2 / 5;
+      w = h * 16 / 9;
+    }
+    c->geom.width = w + bw;
+    c->geom.height = h + bw;
+  }
 }
 
 /** Rearrange windows on a monitor using the current layout */
@@ -200,7 +223,7 @@ void arrange(Monitor *m) {
 
     if (!m->lt[m->sellt]->arrange) {
       wlr_scene_node_reparent(&c->scene->node, layers[LyrTile]);
-    } else if (c->isfloating) {
+    } else if (c->isfloating || c->isfakefullscreen) {
       wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
     }
   }
@@ -212,6 +235,18 @@ void arrange(Monitor *m) {
 
   if (m->lt[m->sellt]->arrange)
     m->lt[m->sellt]->arrange(m);
+
+  /* Fake-fullscreen and PiP windows are re-anchored after every layout pass
+   * so monitor, gap and reload changes keep them in place. */
+  wl_list_for_each(c, &clients, link) {
+    if (c->mon != m)
+      continue;
+    if (c->isfakefullscreen)
+      resize(c, m->w, 0);
+    else if (c->pip)
+      pip_place(c);
+  }
+
   motionnotify(0, NULL, 0, 0, 0, 0);
   checkidleinhibitor(NULL);
 }
@@ -271,6 +306,69 @@ void clients_reapply_opacity(void) {
     if (c->scene)
       client_update_opacity(c, c == focustop(c->mon));
   }
+}
+
+/**
+ * @brief Anchor a Picture-in-Picture window to its remembered corner.
+ *
+ * Keeps the current size (the user may resize it) clamped to 40% of the work
+ * area; the margin follows [settings.appearance] gaps_out and borders are the
+ * normal ones. Called on map, on every arrange() and after drags.
+ */
+void pip_place(Client *c) {
+  if (!c || !c->pip || !c->mon || !client_surface(c)->mapped)
+    return;
+
+  struct wlr_box wa = c->mon->w;
+  int bw = 2 * (int)c->bw;
+  int margin = cfg.appearance.gaps_out;
+  int w = c->geom.width > 0 ? c->geom.width : 480 + bw;
+  int h = c->geom.height > 0 ? c->geom.height : 270 + bw;
+  int maxw = wa.width * 2 / 5 + bw;
+  int maxh = wa.height * 2 / 5 + bw;
+  if (w > maxw)
+    w = maxw;
+  if (h > maxh)
+    h = maxh;
+  if (w < 160 + bw)
+    w = 160 + bw;
+  if (h < 90 + bw)
+    h = 90 + bw;
+
+  int x, y;
+  switch (c->pip_corner) {
+  case PIP_CORNER_BL:
+    x = wa.x + margin;
+    y = wa.y + wa.height - h - margin;
+    break;
+  case PIP_CORNER_TR:
+    x = wa.x + wa.width - w - margin;
+    y = wa.y + margin;
+    break;
+  case PIP_CORNER_TL:
+    x = wa.x + margin;
+    y = wa.y + margin;
+    break;
+  case PIP_CORNER_BR:
+  default:
+    x = wa.x + wa.width - w - margin;
+    y = wa.y + wa.height - h - margin;
+    break;
+  }
+  resize(c, (struct wlr_box){.x = x, .y = y, .width = w, .height = h}, 0);
+}
+
+/** Snap a dragged Picture-in-Picture window to the nearest monitor corner. */
+void pip_snap_to_corner(Client *c) {
+  if (!c || !c->pip || !c->mon)
+    return;
+  int cx = c->geom.x + c->geom.width / 2;
+  int cy = c->geom.y + c->geom.height / 2;
+  int mx = c->mon->w.x + c->mon->w.width / 2;
+  int my = c->mon->w.y + c->mon->w.height / 2;
+  c->pip_corner = (cy < my) ? ((cx < mx) ? PIP_CORNER_TL : PIP_CORNER_TR)
+                            : ((cx < mx) ? PIP_CORNER_BL : PIP_CORNER_BR);
+  pip_place(c);
 }
 
 /** Keybind action: override the focused window's opacity. */
@@ -927,6 +1025,13 @@ void mapnotify(struct wl_listener *listener, void *data) {
     applyrules(c);
     client_update_opacity(c, 0);
 
+    /* Picture-in-Picture: anchored floating window, above tiles. */
+    if (c->pip) {
+      wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
+      wlr_scene_node_raise_to_top(&c->scene->node);
+      pip_place(c);
+    }
+
     /* Always arrange tiled clients on map; only add to the dwindle tree when
      * not already inserted (e.g. by rules at initial commit). */
     if (!c->isfloating && c->mon) {
@@ -1178,6 +1283,7 @@ void setfloating(Client *c, int floating) {
 /** Set fullscreen state for a client */
 void setfullscreen(Client *c, int fullscreen) {
   c->isfullscreen = fullscreen;
+  c->isfakefullscreen = 0; /* real fullscreen supersedes fake fullscreen */
   if (!c->mon || !client_surface(c)->mapped)
     return;
   c->bw = fullscreen ? 0 : (c->border_disabled ? 0 : cfg.borderpx);
@@ -1195,6 +1301,49 @@ void setfullscreen(Client *c, int fullscreen) {
   arrange(c->mon);
   printstatus();
   ipc_emit_client_state(c);
+}
+
+/**
+ * @brief Toggle fake fullscreen for a client.
+ *
+ * The window fills the monitor's work area (layer-shell panels stay visible)
+ * while keeping its tiled/floating nature: tiled windows keep their tree slot
+ * (the dwindle layout skips them, like real fullscreen) and floating windows
+ * restore their previous geometry on exit. The border is hidden while active,
+ * mirroring real fullscreen.
+ */
+void setfakefullscreen(Client *c, int on) {
+  if (!c || !c->mon || !client_surface(c)->mapped)
+    return;
+  if (c->isfullscreen)
+    return;
+  if (!!c->isfakefullscreen == !!on)
+    return;
+
+  if (on) {
+    c->prev = c->geom;
+    c->isfakefullscreen = 1;
+    c->bw = 0;
+    wlr_scene_node_reparent(&c->scene->node, layers[LyrFloat]);
+    wlr_scene_node_raise_to_top(&c->scene->node);
+  } else {
+    c->isfakefullscreen = 0;
+    c->bw = c->border_disabled ? 0 : cfg.borderpx;
+    wlr_scene_node_reparent(&c->scene->node,
+                            layers[c->isfloating ? LyrFloat : LyrTile]);
+    if (c->isfloating)
+      resize(c, c->prev, 0);
+  }
+  arrange(c->mon);
+  printstatus();
+  ipc_emit_client_state(c);
+}
+
+/** Toggle fake fullscreen on the focused window (keybind action) */
+void fakefullscreen(const Arg *arg) {
+  Client *sel = focustop(selmon);
+  if (sel)
+    setfakefullscreen(sel, !sel->isfakefullscreen);
 }
 
 /** Set or toggle the current layout (keybind action) */
@@ -1320,6 +1469,11 @@ void togglefloating(const Arg *arg) {
     int was_floating = sel->isfloating;
     if (!was_floating) {
       dwindle_remove_window(sel);
+    }
+    if (was_floating && sel->pip) {
+      /* Explicitly un-floating a PiP drops its special behaviour. */
+      sel->pip = 0;
+      sel->sticky = 0;
     }
     setfloating(sel, !sel->isfloating);
     if (was_floating) {

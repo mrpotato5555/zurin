@@ -275,6 +275,37 @@ is dropped.
 "discord"     = { monitor = "DP-1" }
 ```
 
+## Built-in behaviour (not configurable)
+
+### Picture-in-Picture
+
+Windows whose title is exactly `Picture-in-Picture` or `Picture in picture`
+(case-insensitive — Firefox and classic Chromium) are treated as PiP:
+
+- always floating and **sticky** (visible on every workspace);
+- anchored to a corner: bottom-right by default, with the
+  `[settings.appearance] gaps_out` margin and the normal borders;
+- initial size 480×270 (16:9), capped at 40% of the work area;
+- `Super`+drag moves it; on release it snaps to the **nearest corner** and
+  remembers it (also across monitor moves);
+- `togglefloating` on a PiP drops the special behaviour (it becomes a normal
+  tiled window).
+
+There is no protocol signal for PiP, so detection is title-based; browsers
+that title the window with the page name are not detected.
+
+### Fake fullscreen
+
+The `fakefullscreen` action fills the focused window to the monitor's work
+area (layer-shell panels stay visible) without entering real fullscreen:
+
+- tiled windows keep their slot in the dwindle tree (siblings keep their
+  layout) and return to it when toggled off;
+- floating windows restore their previous geometry;
+- the border is hidden while active and restored afterwards (respecting a
+  `border = false` rule);
+- real fullscreen clears the fake state.
+
 ## Hot reload
 
 Zurin watches the config **directory** (so atomic saves are detected) and

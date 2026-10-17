@@ -92,6 +92,10 @@ void buttonpress(struct wl_listener *listener, void *data) {
         grab_was_tiled = 0;
       }
 
+      /* Picture-in-Picture windows snap back to the nearest corner. */
+      if (grabc->pip)
+        pip_snap_to_corner(grabc);
+
       grabc = NULL;
       return;
     }

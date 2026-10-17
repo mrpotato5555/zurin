@@ -9,6 +9,8 @@ A modular Wayland compositor with Dwindle tiling layout and TOML-based runtime c
 - **Runtime Configuration**: TOML-based configuration with functional hot-reload (keybinds, appearance, wallpaper and input settings are reapplied live on save) and `zurin -t` validation
 - **Window Rules**: match by app id substring or regex, title regex, floating geometry, monitor by name, opacity, borders, gaps and fullscreen
 - **Per-window Opacity**: global active/inactive opacity, rule overrides and runtime `setopacity`/IPC control
+- **Picture-in-Picture**: browser PiP windows are auto-detected, floating, sticky on every workspace and anchored to a corner (drag to snap to another)
+- **Fake Fullscreen**: fill a window to the work area (panels stay visible) while it keeps its tiled or floating nature
 - **Keybind Submaps**: named modes (`[keybinds.resize]`) with a safe Escape exit
 - **Modular Architecture**: Focus on scalability and customization
 - **Screencast with Consent**: PipeWire screen sharing through the XDG Desktop Portal with a user consent menu and source selection (entire screen, output or window), including an optional "always allow" permission store
