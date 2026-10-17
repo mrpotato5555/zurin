@@ -34,6 +34,38 @@ void arrangelayer(Monitor *m, struct wl_list *list, struct wlr_box *usable_area,
   }
 }
 
+/**
+ * Arrange requests are coalesced into one idle callback: a single event-loop
+ * pass can trigger several requests (hiding a layer surface runs both the
+ * unmap and the surface-commit handlers) and sending two configures before
+ * the client acks the first trips wlroots' protocol check ("wrong configure
+ * serial"), killing the client.
+ */
+static int arrange_pending = 0;
+
+static void arrange_idle_cb(void *data) {
+  (void)data;
+  arrange_pending = 0;
+  Monitor *m;
+  wl_list_for_each(m, &mons, link)
+    arrangelayers(m);
+}
+
+static void schedule_arrangelayers(void) {
+  if (arrange_pending)
+    return;
+  if (wl_event_loop_add_idle(wl_display_get_event_loop(dpy), arrange_idle_cb,
+                             NULL)) {
+    arrange_pending = 1;
+    return;
+  }
+
+  /* Idle source allocation failed: arrange immediately instead. */
+  Monitor *m;
+  wl_list_for_each(m, &mons, link)
+    arrangelayers(m);
+}
+
 /** Arrange all layer surfaces on a monitor and update usable area */
 void arrangelayers(Monitor *m) {
   int i;
@@ -106,7 +138,7 @@ void commitlayersurfacenotify(struct wl_listener *listener, void *data) {
              : scene_layer));
   }
 
-  arrangelayers(l->mon);
+  schedule_arrangelayers();
 }
 
 /** Handle new layer surface creation */
@@ -167,7 +199,7 @@ void unmaplayersurfacenotify(struct wl_listener *listener, void *data) {
   if (l == exclusive_focus)
     exclusive_focus = NULL;
   if (l->layer_surface->output && (l->mon = l->layer_surface->output->data))
-    arrangelayers(l->mon);
+    schedule_arrangelayers();
   if (l->layer_surface->surface == seat->keyboard_state.focused_surface)
     focusclient(focustop(selmon), 1);
   motionnotify(0, NULL, 0, 0, 0, 0);
