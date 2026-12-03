@@ -1694,8 +1694,13 @@ static void cmd_wallpaper(int fd, char *args) {
     return;
   }
 
+  char *new_path = strdup(path);
+  if (!new_path) {
+    ipc_send(fd, "ERR: out of memory\n");
+    return;
+  }
   char *old = cfg.appearance.wallpaper_path;
-  cfg.appearance.wallpaper_path = strdup(path);
+  cfg.appearance.wallpaper_path = new_path;
   free(old);
   if (mode >= 0)
     cfg.appearance.wallpaper_mode = mode;
