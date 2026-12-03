@@ -698,6 +698,8 @@ void resize(Client *c, struct wlr_box geo, int interact);
 void client_update_opacity(Client *c, int focused);
 /** Reapply the effective opacity to every mapped client (config reload). */
 void clients_reapply_opacity(void);
+/** Re-apply the configured border width to already-mapped windows. */
+void clients_reapply_border_width(void);
 /** Reapply opacity for a monitor before its scene commit (per-frame) */
 void clients_reapply_opacity_on(Monitor *m);
 /** Effective opacity (override or global active/inactive) */

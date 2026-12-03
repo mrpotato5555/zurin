@@ -189,6 +189,10 @@ void applyrules(Client *c) {
     }
     c->bw = new_bw;
     c->border_disabled = !border;
+    /* Floating clients are not resized again after map, so refresh the border
+     * rectangles here or a rule that hides the border would still render it. */
+    if (c->mon && client_surface(c)->mapped)
+      resize(c, c->geom, 0);
   }
 
   if (has_gaps)
@@ -329,6 +333,33 @@ void clients_reapply_opacity(void) {
   wl_list_for_each(c, &clients, link) {
     if (c->scene)
       client_update_opacity(c, c == focustop(c->mon));
+  }
+}
+
+/**
+ * @brief Re-apply border_width to every mapped window after a reload.
+ *
+ * Windows keep their `c->bw` from map time, so a changed `border_width` in
+ * the config only reached windows mapped afterwards. Adjust the geometry to
+ * keep the content size, then let the caller arrange the monitors.
+ */
+void clients_reapply_border_width(void) {
+  Client *c;
+  wl_list_for_each(c, &clients, link) {
+    if (!c->mon || !c->scene || !client_surface(c)->mapped)
+      continue;
+    unsigned int target = (c->isfullscreen || c->border_disabled)
+                              ? 0
+                              : cfg.borderpx;
+    if (target == c->bw)
+      continue;
+    int delta = (int)target - (int)c->bw;
+    if (c->geom.width > 0 && !c->isfullscreen) {
+      c->geom.width += 2 * delta;
+      c->geom.height += 2 * delta;
+    }
+    c->bw = target;
+    resize(c, c->geom, 0);
   }
 }
 

@@ -1776,6 +1776,7 @@ void config_reapply_all(void) {
   cfg.borderpx = cfg.appearance.border_width;
   memcpy(cfg.focuscolor, cfg.appearance.active_border_color, sizeof(cfg.focuscolor));
   memcpy(cfg.bordercolor, cfg.appearance.inactive_border_color, sizeof(cfg.bordercolor));
+  clients_reapply_border_width();
 
   ipc_invalidate_apps_cache();
 
