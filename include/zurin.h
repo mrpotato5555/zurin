@@ -262,10 +262,11 @@ typedef struct {
  * Aggregates multiple physical keyboards into a single logical unit
  * for consistent keybind handling and key repeat.
  */
+#define KEY_REPEAT_MAX_SYMS 32 /**< Keysyms kept for key repeat per press */
 typedef struct {
   struct wlr_keyboard_group *wlr_group; /**< wlroots keyboard group */
   int nsyms;                   /**< Number of currently pressed keysyms */
-  const xkb_keysym_t *keysyms; /**< Currently pressed keysyms (for repeat) */
+  xkb_keysym_t keysyms[KEY_REPEAT_MAX_SYMS]; /**< Copied keysyms (for repeat) */
   uint32_t mods;               /**< Currently active modifiers */
   struct wl_event_source *key_repeat_source; /**< Key repeat timer */
   struct wl_listener modifiers;              /**< Modifier change listener */

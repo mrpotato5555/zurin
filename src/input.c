@@ -586,9 +586,13 @@ void keypress(struct wl_listener *listener, void *data) {
   }
 
   if (handled && group->wlr_group->keyboard.repeat_info.delay > 0) {
+    /* Copy the keysyms: xkb_state_key_get_syms() points at xkbcommon's
+     * internal buffer, which is invalidated by the next key event (or by the
+     * timer freeing it), so the repeat timer used to fire the wrong bind. */
     group->mods = mods;
-    group->keysyms = syms;
-    group->nsyms = nsyms;
+    group->nsyms =
+        nsyms > KEY_REPEAT_MAX_SYMS ? KEY_REPEAT_MAX_SYMS : nsyms;
+    memcpy(group->keysyms, syms, (size_t)group->nsyms * sizeof(group->keysyms[0]));
     wl_event_source_timer_update(group->key_repeat_source,
                                  group->wlr_group->keyboard.repeat_info.delay);
   } else {
