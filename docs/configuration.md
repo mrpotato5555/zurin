@@ -74,14 +74,17 @@ Each monitor gets its own workspace (the first unused one on hotplug).
 | `gaps_in` | int | 5 | Gap between tiled windows |
 | `gaps_out` | int | 10 | Gap between windows and the work area |
 | `border_width` | int | 2 | Border size in pixels |
-| `active_border_color` | color | `0x005577ff` | Focused window border |
-| `inactive_border_color` | color | `0x444444ff` | Unfocused window border |
+| `active_border_color` | color | `#3B82F6FF` | Focused window border |
+| `inactive_border_color` | color | `#1E3A5FFF` | Unfocused window border |
 | `active_opacity` | float | 1.0 | Opacity of the focused window (0.0–1.0) |
 | `inactive_opacity` | float | 1.0 | Opacity of unfocused windows (0.0–1.0) |
 | `wallpaper` | path | — | Wallpaper image (`~` expands to `$HOME`) |
 | `wallpaper_mode` | int | 0 | 0 fill, 1 fit, 2 tile, 3 center |
 
-Colors accept `0xRRGGBBAA`, `#RRGGBBAA` or `RRGGBBAA`.
+Colors accept `#RRGGBB`, `#RRGGBBAA`, `RRGGBB`, `RRGGBBAA` and the
+`0x` prefix. Alpha comes last and defaults to `FF` when omitted; the
+canonical form is `#RRGGBBAA`. See
+[`design-system.md`](design-system.md#colour-format).
 
 `active_opacity`/`inactive_opacity` are the global fallback. A per-window
 `opacity` rule (or the `setopacity` action) overrides them. Values outside
@@ -95,8 +98,8 @@ unrelated settings does not flash the screen.
 gaps_in = 5
 gaps_out = 10
 border_width = 2
-active_border_color = "0x005577ff"
-inactive_border_color = "0x444444ff"
+active_border_color = "#3B82F6FF"
+inactive_border_color = "#1E3A5FFF"
 active_opacity = 1.0
 inactive_opacity = 0.95
 wallpaper = "~/.config/wallpaper.jpg"

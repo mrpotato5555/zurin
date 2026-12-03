@@ -14,6 +14,7 @@ building, configuring and controlling it.
 | Know what a keybind action does                     | [`actions.md`](actions.md)                           |
 | Control Zurin from a script, bar or other program   | [`ipc.md`](ipc.md)                                   |
 | Understand how the code is organised                | [`architecture.md`](architecture.md)                 |
+| Match the visual language of the Z ecosystem        | [`design-system.md`](design-system.md)               |
 | Contribute code or docs                             | [`../AGENTS.md`](../AGENTS.md)                       |
 
 ## Docs
@@ -30,6 +31,9 @@ building, configuring and controlling it.
   `subscribe`, security model and examples.
 - [`architecture.md`](architecture.md): module map, event flow, scene layers,
   dwindle tree, focus/opacity, hot reload, IPC and portal internals.
+- [`design-system.md`](design-system.md): the shared Pure Black + Blue palette,
+  the canonical colour format and the cross-project conventions Zbar and Zmenu
+  also follow.
 
 ## For AI agents
 

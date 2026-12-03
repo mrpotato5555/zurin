@@ -2,6 +2,7 @@
 #include "zurin.h"
 #include "ipc.h"
 #include "screenshot.h"
+#include <ctype.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,33 +84,56 @@ static void parse_rules(toml_table_t *conf);
 static void validate_mode_targets(void);
 static void setup_defaults(void);
 
+/**
+ * Parse a colour into premultiplied-ready RGBA floats.
+ *
+ * Canonical format: `#RRGGBBAA` (alpha last). `#RRGGBB`, `RRGGBB`,
+ * `RRGGBBAA` and the `0x` prefix are accepted too; a missing alpha means
+ * opaque. See docs/design-system.md. On invalid input `out` is left
+ * untouched so the caller keeps its previous/default value.
+ */
 static void parse_color(const char *str, float out[4]) {
   if (!str || !*str) {
-    out[0] = out[1] = out[2] = 0.0f;
-    out[3] = 1.0f;
+    config_error("invalid color '' (empty)\n");
     return;
   }
 
-  unsigned int hex = 0;
-  int n;
-  if (str[0] == '0' && str[1] == 'x')
-    n = sscanf(str + 2, "%8x", &hex);
-  else if (str[0] == '#')
-    n = sscanf(str + 1, "%8x", &hex);
-  else
-    n = sscanf(str, "%8x", &hex);
+  const char *hex_str = str;
+  if (hex_str[0] == '#')
+    hex_str++;
+  else if (hex_str[0] == '0' && (hex_str[1] == 'x' || hex_str[1] == 'X'))
+    hex_str += 2;
 
-  if (n != 1) {
-    config_error("invalid color '%s' (using opaque black)\n", str);
-    out[0] = out[1] = out[2] = 0.0f;
-    out[3] = 1.0f;
+  size_t len = strlen(hex_str);
+  if (len != 6 && len != 8) {
+    config_error("invalid color '%s' (expected RRGGBB or RRGGBBAA)\n", str);
     return;
   }
+  for (size_t i = 0; i < len; i++) {
+    if (!isxdigit((unsigned char)hex_str[i])) {
+      config_error("invalid color '%s' (not hexadecimal)\n", str);
+      return;
+    }
+  }
 
-  out[0] = ((hex >> 24) & 0xFF) / 255.0f;
-  out[1] = ((hex >> 16) & 0xFF) / 255.0f;
-  out[2] = ((hex >> 8) & 0xFF) / 255.0f;
-  out[3] = (hex & 0xFF) / 255.0f;
+  unsigned int hex = (unsigned int)strtoul(hex_str, NULL, 16);
+  unsigned int r, g, b, a;
+  if (len == 8) {
+    r = (hex >> 24) & 0xFF;
+    g = (hex >> 16) & 0xFF;
+    b = (hex >> 8) & 0xFF;
+    a = hex & 0xFF;
+  } else {
+    r = (hex >> 16) & 0xFF;
+    g = (hex >> 8) & 0xFF;
+    b = hex & 0xFF;
+    a = 0xFF;
+  }
+
+  out[0] = r / 255.0f;
+  out[1] = g / 255.0f;
+  out[2] = b / 255.0f;
+  out[3] = a / 255.0f;
 }
 
 uint32_t parse_modifiers(const char *str) {
@@ -274,10 +298,11 @@ static void setup_defaults(void) {
   cfg.bypass_surface_visibility = 0;
   cfg.borderpx = 2;
 
-  parse_color("0x005577ff", cfg.focuscolor);
-  parse_color("0xff0000ff", cfg.urgentcolor);
-  parse_color("0x333333ff", cfg.rootcolor);
-  parse_color("0x444444ff", cfg.bordercolor);
+  /* Palette: Pure Black + Blue, see docs/design-system.md. */
+  parse_color("0x3b82f6ff", cfg.focuscolor);
+  parse_color("0xef4444ff", cfg.urgentcolor);
+  parse_color("0x000000ff", cfg.rootcolor);
+  parse_color("0x1e3a5fff", cfg.bordercolor);
   cfg.appearance.active_opacity = 1.0f;
   cfg.appearance.inactive_opacity = 1.0f;
 
@@ -772,9 +797,10 @@ static void parse_appearance(toml_table_t *conf) {
   cfg.appearance.border_width = 2;
   cfg.appearance.active_opacity = 1.0f;
   cfg.appearance.inactive_opacity = 1.0f;
-  parse_color("0x005577ff", cfg.appearance.active_border_color);
-  parse_color("0x444444ff", cfg.appearance.inactive_border_color);
-  parse_color("0x222222ff", cfg.appearance.background_color);
+  /* Palette: Pure Black + Blue, see docs/design-system.md. */
+  parse_color("0x3b82f6ff", cfg.appearance.active_border_color);
+  parse_color("0x1e3a5fff", cfg.appearance.inactive_border_color);
+  parse_color("0x000000ff", cfg.appearance.background_color);
 
   if (config_has_loaded)
     free(cfg.appearance.wallpaper_path);
