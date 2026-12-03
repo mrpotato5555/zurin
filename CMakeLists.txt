@@ -280,6 +280,14 @@ install(TARGETS zbg RUNTIME DESTINATION bin)
 install(FILES extra/zurin.portal DESTINATION share/xdg-desktop-portal/portals)
 install(FILES extra/zurin-portals.conf DESTINATION share/xdg-desktop-portal)
 
+# Tests: headless config validation (no display or wlroots backend needed).
+option(ZURIN_BUILD_TESTS "Build the zurin test suite" ON)
+if(ZURIN_BUILD_TESTS)
+    enable_testing()
+    add_test(NAME config_validate
+             COMMAND zurin -t -c ${CMAKE_SOURCE_DIR}/tests/config-validate.toml)
+endif()
+
 # Summary
 message(STATUS "")
 message(STATUS "Zurin ${PROJECT_VERSION}")

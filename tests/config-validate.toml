@@ -1,0 +1,22 @@
+# Minimal configuration used by the `config_validate` CTest case.
+# It must stay valid and exercise every colour form accepted by the parser
+# (see docs/design-system.md).
+[settings.appearance]
+gaps_in = 5
+gaps_out = 10
+border_width = 2
+active_border_color = "#3B82F6"
+inactive_border_color = "1E3A5FAA"
+active_opacity = 1.0
+inactive_opacity = 0.95
+
+[settings.keyboard]
+layout = "pt"
+repeat_rate = 25
+repeat_delay = 600
+
+[apps]
+terminal = "foot"
+
+[keybinds]
+Return = "spawn terminal"
