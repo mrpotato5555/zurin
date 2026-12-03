@@ -142,6 +142,11 @@ void dwindle_add_window(Client *c) {
   if (ws < 0 || ws >= 10)
     ws = 0;
   Node *new_node = node_create();
+  if (!new_node) {
+    /* OOM: leave the client untiled rather than dereferencing NULL. */
+    fprintf(stderr, "Zurin: dwindle: out of memory, window left untiled\n");
+    return;
+  }
   new_node->client = c;
   new_node->workspace = ws;
   Node **roots = (Node **)c->mon->dwindle_roots;
@@ -168,6 +173,10 @@ void dwindle_add_window(Client *c) {
   }
   if (!split_target) {
     Node *parent = node_create();
+    if (!parent) {
+      free(new_node);
+      return;
+    }
     parent->children[0] = root;
     parent->children[1] = new_node;
     parent->box = root->box;
@@ -179,6 +188,10 @@ void dwindle_add_window(Client *c) {
     return;
   }
   Node *parent = node_create();
+  if (!parent) {
+    free(new_node);
+    return;
+  }
   parent->workspace = ws;
   parent->box = split_target->box;
   parent->split_horizontal = parent->box.width > parent->box.height ? 0 : 1;
