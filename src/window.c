@@ -1416,7 +1416,12 @@ void spawn(const Arg *arg) {
   /* Defensive guard: never dereference a missing/empty argv. */
   if (!arg || !arg->v || !((char **)arg->v)[0])
     return;
-  if (fork() == 0) {
+  pid_t pid = fork();
+  if (pid < 0) {
+    fprintf(stderr, "Zurin: spawn: fork failed: %s\n", strerror(errno));
+    return;
+  }
+  if (pid == 0) {
     dup2(STDERR_FILENO, STDOUT_FILENO);
     setsid();
     execvp(((char **)arg->v)[0], (char **)arg->v);
