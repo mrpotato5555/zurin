@@ -253,6 +253,53 @@ static char *ipc_asprintf(const char *fmt, ...) {
   return out;
 }
 
+/**
+ * @brief Cut `args` into whitespace-separated tokens without strtok().
+ *
+ * strtok() keeps global state, so a handler that parsed a command and then
+ * called another parser (or a helper that used strtok) silently lost its
+ * position. These helpers advance a caller-owned cursor instead.
+ *
+ * @param cursor current position; updated past the returned token
+ * @return the next token, or NULL when the input is exhausted
+ */
+static char *ipc_token_next(char **cursor) {
+  if (!cursor || !*cursor)
+    return NULL;
+  char *p = *cursor;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  if (!*p) {
+    *cursor = p;
+    return NULL;
+  }
+  char *token = p;
+  while (*p && *p != ' ' && *p != '\t')
+    p++;
+  if (*p) {
+    *p = '\0';
+    p++;
+  }
+  *cursor = p;
+  return token;
+}
+
+/**
+ * @brief Return the rest of `args` as one trimmed string.
+ *
+ * Keeps the old `strtok(NULL, "")` semantics for arguments that may contain
+ * spaces.
+ */
+static char *ipc_args_rest(char **cursor) {
+  if (!cursor || !*cursor)
+    return NULL;
+  char *p = *cursor;
+  while (*p == ' ' || *p == '\t')
+    p++;
+  *cursor = p + strlen(p);
+  return *p ? p : NULL;
+}
+
 /** Append data to a client's reply buffer. Returns 0 on success, -1 on error. */
 static int ipc_client_append_reply(IpcClient *c, const char *data) {
   size_t len = strlen(data);
@@ -1408,8 +1455,9 @@ static void cmd_status(int fd) {
 }
 
 static void cmd_get(int fd, char *args) {
-  char *key = args ? strtok(args, " ") : NULL;
-  char *rest = strtok(NULL, "");
+  char *cursor = args;
+  char *key = ipc_token_next(&cursor);
+  char *rest = ipc_args_rest(&cursor);
   if (!key) {
     ipc_send(fd, "ERR: usage: get mode|gaps|layout|border|opacity [id]\n");
     return;
@@ -1530,8 +1578,9 @@ static void cmd_opacity(int fd, char *args) {
     return;
   }
 
-  char *target = strtok(args, " ");
-  char *value = strtok(NULL, "");
+  char *cursor = args;
+  char *target = ipc_token_next(&cursor);
+  char *value = ipc_args_rest(&cursor);
   int reset = 0;
   if (target && strcmp(target, "reset") == 0) {
     reset = 1;
@@ -1770,11 +1819,12 @@ static void cmd_pointer(int fd, char *args) {
                  "| scroll <lines|up|down>\n");
     return;
   }
-  char *action = strtok(args, " ");
+  char *cursor = args;
+  char *action = ipc_token_next(&cursor);
 
   if (action && strcmp(action, "move") == 0) {
-    char *xs = strtok(NULL, " ");
-    char *ys = strtok(NULL, " ");
+    char *xs = ipc_token_next(&cursor);
+    char *ys = ipc_token_next(&cursor);
     double x, y;
     if (parse_double(xs, &x) < 0 || parse_double(ys, &y) < 0) {
       ipc_send(fd, "ERR: usage: pointer move <x> <y>\n");
@@ -1789,7 +1839,7 @@ static void cmd_pointer(int fd, char *args) {
   }
 
   if (action && strcmp(action, "click") == 0) {
-    char *button = strtok(NULL, " ");
+    char *button = ipc_token_next(&cursor);
     char err[128];
     if (inject_pointer_click(button, err, sizeof(err)) < 0) {
       char *msg = ipc_asprintf("ERR: %s\n", err);
@@ -1806,7 +1856,7 @@ static void cmd_pointer(int fd, char *args) {
   }
 
   if (action && strcmp(action, "scroll") == 0) {
-    char *amount = strtok(NULL, " ");
+    char *amount = ipc_token_next(&cursor);
     double lines;
     if (amount && strcmp(amount, "up") == 0)
       lines = -1;
