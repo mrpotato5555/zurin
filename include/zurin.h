@@ -87,6 +87,7 @@
 #include <xkbcommon/xkbcommon.h>
 #ifdef XWAYLAND
 #include <wlr/xwayland.h>
+#include <xcb/shape.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_icccm.h>
 #endif
@@ -887,6 +888,10 @@ extern struct wlr_session_lock_manager_v1 *session_lock_mgr;
 extern struct wlr_session_lock_v1 *cur_lock;
 #ifdef XWAYLAND
 extern struct wlr_xwayland *xwayland;
+void x11_update_input_region(Client *c);
+void x11_select_shape_events(Client *c);
+bool x11_user_event_handler(struct wlr_xwayland *wlr_xwayland,
+                            xcb_generic_event_t *event);
 #endif
 
 void axisnotify(struct wl_listener *listener, void *data);

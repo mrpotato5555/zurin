@@ -466,6 +466,7 @@ void setup(void) {
 #ifdef XWAYLAND
 
   if ((xwayland = wlr_xwayland_create(dpy, compositor, 1))) {
+    xwayland->user_event_handler = x11_user_event_handler;
     wl_signal_add(&xwayland->events.ready, &xwayland_ready);
     wl_signal_add(&xwayland->events.new_surface, &new_xwayland_surface);
 

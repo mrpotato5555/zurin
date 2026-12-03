@@ -1064,6 +1064,10 @@ void mapnotify(struct wl_listener *listener, void *data) {
       arrange(c->mon);
     }
   }
+#ifdef XWAYLAND
+  if (client_is_x11(c))
+    x11_update_input_region(c);
+#endif
   if (c->mon && (c->tags & c->mon->tagset[c->mon->seltags]))
     focusclient(c, 1);
 
@@ -1709,6 +1713,110 @@ void zoom(const Arg *arg) {
 void dissociatex11(struct wl_listener *listener, void *data);
 void sethints(struct wl_listener *listener, void *data);
 
+/** First event code assigned to the X Shape extension (-1 = not queried). */
+static int x11_shape_event_base = -1;
+
+static void x11_init_shape(xcb_connection_t *conn) {
+  if (x11_shape_event_base >= 0)
+    return;
+
+  const xcb_query_extension_reply_t *ext =
+      xcb_get_extension_data(conn, &xcb_shape_id);
+  x11_shape_event_base = ext && ext->present ? ext->first_event : -1;
+}
+
+/** Read one X Shape region (bounding or input) into a pixman region. */
+static int x11_read_shape_region(xcb_connection_t *conn, xcb_window_t window,
+                                 xcb_shape_kind_t kind,
+                                 pixman_region32_t *region) {
+  pixman_region32_init(region);
+
+  xcb_shape_get_rectangles_reply_t *reply = xcb_shape_get_rectangles_reply(
+      conn, xcb_shape_get_rectangles(conn, window, kind), NULL);
+  if (!reply)
+    return 0;
+
+  int count = xcb_shape_get_rectangles_rectangles_length(reply);
+  xcb_rectangle_t *rects = xcb_shape_get_rectangles_rectangles(reply);
+  for (int i = 0; i < count; i++)
+    pixman_region32_union_rect(region, region, rects[i].x, rects[i].y,
+                               rects[i].width, rects[i].height);
+  free(reply);
+  return 1;
+}
+
+/**
+ * @brief Restrict X11 input to the visible (bounding) shape.
+ *
+ * XWayland surfaces default to accepting input over their whole rectangle.
+ * Transparent docks/popups rely on X Shape to define the visible area; use the
+ * intersection of the bounding and input shapes so clicks in transparent areas
+ * reach the window below.
+ */
+void x11_update_input_region(Client *c) {
+  if (!xwayland || !client_is_x11(c) || !c->surface.xwayland->surface)
+    return;
+
+  xcb_connection_t *conn = wlr_xwayland_get_xwm_connection(xwayland);
+  if (!conn)
+    return;
+
+  pixman_region32_t bounding, input;
+  int have_bounding = x11_read_shape_region(
+      conn, c->surface.xwayland->window_id, XCB_SHAPE_SK_BOUNDING, &bounding);
+  int have_input = x11_read_shape_region(
+      conn, c->surface.xwayland->window_id, XCB_SHAPE_SK_INPUT, &input);
+  if (!have_bounding || !have_input) {
+    if (have_bounding)
+      pixman_region32_fini(&bounding);
+    if (have_input)
+      pixman_region32_fini(&input);
+    return;
+  }
+
+  pixman_region32_intersect(&input, &input, &bounding);
+
+  /* Keep the committed state in sync too: wlroots rebuilds input_region from
+   * current.input on every surface commit, which would otherwise undo this. */
+  struct wlr_surface *surface = c->surface.xwayland->surface;
+  pixman_region32_copy(&surface->current.input, &input);
+  pixman_region32_copy(&surface->input_region, &input);
+
+  pixman_region32_fini(&input);
+  pixman_region32_fini(&bounding);
+}
+
+/** Ask the X server to deliver ShapeNotify events for this window. */
+void x11_select_shape_events(Client *c) {
+  if (!xwayland)
+    return;
+  xcb_connection_t *conn = wlr_xwayland_get_xwm_connection(xwayland);
+  if (!conn)
+    return;
+  x11_init_shape(conn);
+  if (x11_shape_event_base >= 0)
+    xcb_shape_select_input(conn, c->surface.xwayland->window_id, 1);
+}
+
+/** Handle ShapeNotify events on the XWM connection. */
+bool x11_user_event_handler(struct wlr_xwayland *wlr_xwayland,
+                            xcb_generic_event_t *event) {
+  if (x11_shape_event_base < 0 ||
+      (event->response_type & ~0x80) != x11_shape_event_base)
+    return false;
+
+  xcb_shape_notify_event_t *ev = (xcb_shape_notify_event_t *)event;
+  Client *c;
+  wl_list_for_each(c, &clients, link) {
+    if (client_is_x11(c) &&
+        c->surface.xwayland->window_id == ev->affected_window) {
+      x11_update_input_region(c);
+      break;
+    }
+  }
+  return true;
+}
+
 void activatex11(struct wl_listener *listener, void *data) {
   Client *c = wl_container_of(listener, c, activate);
 
@@ -1775,6 +1883,8 @@ void createnotifyx11(struct wl_listener *listener, void *data) {
          fullscreennotify);
   LISTEN(&xsurface->events.set_hints, &c->set_hints, sethints);
   LISTEN(&xsurface->events.set_title, &c->set_title, updatetitle);
+
+  x11_select_shape_events(c);
 }
 
 void dissociatex11(struct wl_listener *listener, void *data) {

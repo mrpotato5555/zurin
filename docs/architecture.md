@@ -117,6 +117,11 @@ driven from here.
 
 ## Input
 
+XWayland surfaces accept input only inside the intersection of their X Shape
+bounding and input rectangles. The region is refreshed on map and on
+`ShapeNotify`, so transparent dock/popup areas are click-through instead of
+swallowing clicks over the windows below.
+
 Keyboards are grouped (`wlr_keyboard_group`) so multiple devices share one
 keymap/repeat state. `keybinding()` matches against the active table:
 `cfg.keys` or `cfg.active_submap->keys`. Submaps swallow unbound keys with an

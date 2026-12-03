@@ -22,6 +22,7 @@ option(DEBUG_MODE "Enable debug logging" OFF)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER REQUIRED wayland-server)
 pkg_check_modules(WLROOTS REQUIRED wlroots-0.19)
+pkg_check_modules(PIXMAN REQUIRED pixman-1)
 pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
 pkg_check_modules(LIBINPUT REQUIRED libinput)
 pkg_check_modules(PIPEWIRE REQUIRED libpipewire-0.3)
@@ -160,7 +161,7 @@ else()
 endif()
 
 if(ENABLE_XWAYLAND)
-    pkg_check_modules(XCB REQUIRED xcb xcb-icccm)
+    pkg_check_modules(XCB REQUIRED xcb xcb-icccm xcb-shape)
     target_compile_definitions(zurin PRIVATE XWAYLAND)
     target_include_directories(zurin PRIVATE ${XCB_INCLUDE_DIRS})
     target_link_libraries(zurin PRIVATE ${XCB_LIBRARIES})
@@ -177,6 +178,7 @@ target_compile_options(zurin PRIVATE
 target_link_libraries(zurin PRIVATE
     ${WAYLAND_SERVER_LIBRARIES}
     ${WLROOTS_LIBRARIES}
+    ${PIXMAN_LIBRARIES}
     ${XKBCOMMON_LIBRARIES}
     ${LIBINPUT_LIBRARIES}
     ${PIPEWIRE_LIBRARIES}
