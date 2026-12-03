@@ -39,8 +39,21 @@ Monitor *monitor_by_name(const char *name) {
   return NULL;
 }
 
-/** Does the client match this rule's app_id/title conditions? */
-static int rule_matches(const Rule *r, const char *appid, const char *title) {
+/** Does the client match this rule's app_id/title/window_type conditions? */
+static int rule_matches(const Rule *r, Client *c, const char *appid,
+                        const char *title) {
+  if (r->set & RULE_WINDOW_TYPE) {
+#ifdef XWAYLAND
+    if (!client_is_x11(c) ||
+        !wlr_xwayland_surface_has_window_type(
+            c->surface.xwayland,
+            (enum wlr_xwayland_net_wm_window_type)r->window_type))
+      return 0;
+#else
+    return 0;
+#endif
+  }
+
   if (r->set & RULE_ID_REGEX) {
     if (!appid || regexec(&r->id_re, appid, 0, NULL, 0) != 0)
       return 0;
@@ -74,15 +87,15 @@ void applyrules(Client *c) {
   int floating = c->isfloating;
   int has_opacity = 0, has_size = 0, has_position = 0;
   int has_center = 0, has_border = 0, has_gaps = 0, has_fullscreen = 0;
-  int has_fakefullscreen = 0;
+  int has_fakefullscreen = 0, has_sticky = 0;
   float opacity = 1.0f;
   int pos_x = 0, pos_y = 0, size_w = 0, size_h = 0;
   int center = 0, border = 1, gaps = 1, fullscreen = 0;
-  int fakefullscreen = 0;
+  int fakefullscreen = 0, sticky = 0;
 
   const Rule *r;
   for (r = cfg.rules; r < (cfg.rules + cfg.rules_count); r++) {
-    if (!rule_matches(r, appid, title))
+    if (!rule_matches(r, c, appid, title))
       continue;
 
     if (r->set & RULE_FLOATING)
@@ -140,7 +153,14 @@ void applyrules(Client *c) {
       has_fakefullscreen = 1;
       fakefullscreen = r->fakefullscreen;
     }
+    if (r->set & RULE_STICKY) {
+      has_sticky = 1;
+      sticky = r->sticky;
+    }
   }
+
+  if (has_sticky)
+    c->sticky = sticky;
 
   floating |= client_is_float_type(c);
 

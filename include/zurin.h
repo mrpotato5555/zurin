@@ -360,6 +360,8 @@ typedef struct {
 #define RULE_ID_REGEX (1u << 10)
 #define RULE_TITLE_REGEX (1u << 11)
 #define RULE_FAKEFULLSCREEN (1u << 12)
+#define RULE_WINDOW_TYPE (1u << 13)
+#define RULE_STICKY (1u << 14)
 
 typedef struct {
   const char *id;    /**< app_id substring, or fallback for a regex match */
@@ -376,6 +378,8 @@ typedef struct {
   int gaps;            /**< 1 = keep gaps, 0 = disable inner gaps */
   int fullscreen;      /**< Start fullscreen when mapped */
   int fakefullscreen;  /**< Start fake fullscreen (work area) when mapped */
+  int window_type;     /**< X11 window type to match (X11 only) */
+  int sticky;          /**< 1 = show on every workspace */
   char *monitor_name;  /**< Monitor by output name (overrides index) */
   regex_t id_re;       /**< Compiled app_id regex (RULE_ID_REGEX) */
   regex_t title_re;    /**< Compiled title regex (RULE_TITLE_REGEX) */

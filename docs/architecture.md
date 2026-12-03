@@ -109,10 +109,11 @@ app adapts its UI. Real fullscreen clears the fake flag.
 ## Rules
 
 `applyrules()` runs at initial commit and on map. Rules are matched by app id
-substring (key) or extended regex (`app_id`/`title`) and applied field by
-field through a bitmask (`Rule.set`), so unset fields never overwrite state.
-Tags accumulate across matching rules. Floating geometry, borders, gaps,
-fullscreen and opacity are all driven from here.
+substring (key) or extended regex (`app_id`/`title`), plus the X11
+`window_type`, and applied field by field through a bitmask (`Rule.set`), so
+unset fields never overwrite state. Tags accumulate across matching rules.
+Floating geometry, borders, gaps, fullscreen, opacity and sticky state are all
+driven from here.
 
 ## Input
 

@@ -1416,6 +1416,37 @@ static int compile_rule_regex(regex_t *re, const char *pattern) {
   return regcomp(re, pattern, REG_EXTENDED | REG_NOSUB) == 0 ? 0 : -1;
 }
 
+#ifdef XWAYLAND
+/** Parse an X11 window type name used by a rule. */
+static int parse_window_type(const char *name) {
+  static const struct {
+    const char *name;
+    enum wlr_xwayland_net_wm_window_type type;
+  } types[] = {
+      {"desktop", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DESKTOP},
+      {"dock", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DOCK},
+      {"toolbar", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR},
+      {"menu", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU},
+      {"utility", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY},
+      {"splash", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH},
+      {"dialog", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG},
+      {"dropdown_menu", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU},
+      {"popup_menu", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU},
+      {"tooltip", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP},
+      {"notification", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION},
+      {"combo", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO},
+      {"dnd", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND},
+      {"normal", WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL},
+  };
+
+  for (size_t i = 0; i < LENGTH(types); i++) {
+    if (strcmp(name, types[i].name) == 0)
+      return (int)types[i].type;
+  }
+  return -1;
+}
+#endif
+
 static void parse_rules(toml_table_t *conf) {
   toml_table_t *rules = toml_table_in(conf, "rules");
   if (!rules || toml_table_ntab(rules) <= 0) {
@@ -1434,7 +1465,7 @@ static void parse_rules(toml_table_t *conf) {
   static const char *const rule_fields[] = {
       "id",     "app_id", "title",  "floating", "tags",  "workspace",
       "monitor", "size",  "position", "center",  "opacity", "border",
-      "gaps",   "fullscreen", "fakefullscreen"};
+      "gaps",   "fullscreen", "fakefullscreen", "window_type", "sticky"};
 
   /* applyrules() applies every matching rule in order: TOML rules come
    * BEFORE the defaults so they win. */
@@ -1607,6 +1638,31 @@ static void parse_rules(toml_table_t *conf) {
     if (ffs.ok) {
       r->fakefullscreen = ffs.u.b;
       r->set |= RULE_FAKEFULLSCREEN;
+    }
+
+    toml_datum_t sticky = toml_bool_in(rule, "sticky");
+    if (sticky.ok) {
+      r->sticky = sticky.u.b;
+      r->set |= RULE_STICKY;
+    }
+
+    toml_datum_t wtype = toml_string_in(rule, "window_type");
+    if (wtype.ok) {
+#ifdef XWAYLAND
+      int type = parse_window_type(wtype.u.s);
+      if (type < 0) {
+        config_error("rule '%s': unknown window_type '%s' (ignored)\n", key,
+                     wtype.u.s);
+      } else {
+        r->window_type = type;
+        r->set |= RULE_WINDOW_TYPE;
+      }
+#else
+      config_error("rule '%s': window_type requires XWayland support "
+                   "(ignored)\n",
+                   key);
+#endif
+      free(wtype.u.s);
     }
 
     if (bad) {

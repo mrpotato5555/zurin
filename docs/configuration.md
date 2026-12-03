@@ -262,6 +262,8 @@ rule that changes opacity cannot accidentally reset floating.
 | `gaps` | bool | `false` disables inner gaps for this window |
 | `fullscreen` | bool | Enter fullscreen when mapped |
 | `fakefullscreen` | bool | Enter fake fullscreen (fills the work area, keeps tiled/floating) when mapped |
+| `window_type` | string | **Match** an X11 window type (XWayland only): `desktop`, `dock`, `toolbar`, `menu`, `utility`, `splash`, `dialog`, `dropdown_menu`, `popup_menu`, `tooltip`, `notification`, `combo`, `dnd`, `normal` |
+| `sticky` | bool | Show the window on every workspace |
 
 Rules are applied in file order; `tags` accumulate and later fields override
 earlier ones. Unknown fields, invalid regexes, malformed `size`/`position`
@@ -277,6 +279,7 @@ is dropped.
 "pavucontrol" = { app_id = "^pavucontrol$", floating = true, position = [100, 100] }
 "qBittorrent" = { title = "Add new torrent", floating = true, center = true }
 "discord"     = { monitor = "DP-1" }
+"openbot"     = { window_type = "dock", floating = true, border = false, gaps = false, sticky = true }
 ```
 
 ## Built-in behaviour (not configurable)
