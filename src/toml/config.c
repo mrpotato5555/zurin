@@ -1614,13 +1614,23 @@ static void parse_rules(toml_table_t *conf) {
 
 void config_apply_env(void) {
   for (size_t i = 0; i < cfg.env_count; i++) {
-    setenv(cfg.env_keys[i], cfg.env_values[i], 1);
+    if (!cfg.env_keys[i] || !cfg.env_values[i])
+      continue;
+    if (setenv(cfg.env_keys[i], cfg.env_values[i], 1) != 0)
+      fprintf(stderr, "Zurin: [env] cannot set '%s': %s\n", cfg.env_keys[i],
+              strerror(errno));
   }
 }
 
 void config_run_autostart(void) {
   for (size_t i = 0; i < cfg.autostart_count; i++) {
-    if (fork() == 0) {
+    pid_t pid = fork();
+    if (pid < 0) {
+      fprintf(stderr, "Zurin: [autostart] fork failed for '%s': %s\n",
+              cfg.autostart[i].command, strerror(errno));
+      continue;
+    }
+    if (pid == 0) {
       setsid();
       execl("/bin/sh", "/bin/sh", "-c", cfg.autostart[i].command, NULL);
       _exit(1);
